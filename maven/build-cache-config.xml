@@ -2,7 +2,7 @@
   <configuration>
     <enabled>true</enabled>
     <hashAlgorithm>XX</hashAlgorithm>
-    <local><maxBuildsCached>2</maxBuildsCached></local>
+    <local><maxBuildsCached>6</maxBuildsCached></local>
   </configuration>
   <input>
     <global>
