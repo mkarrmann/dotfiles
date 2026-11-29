@@ -174,7 +174,7 @@ T3_STANDBY_TUNNEL_PORT=42780
 STARTUP_T3_WINDOWS=1
 TRANSPORT_STATE=connected
 TUNNEL_HOST=primary.example.com
-TUNNEL_FORWARDS="7001:7001,16767:6767,41780:4780"
+TUNNEL_FORWARDS="7001:7001,30000-30999:7000-7999,16767:6767,41780:4780"
 TUNNEL_REMOTE='($HOME/dotfiles/bin/t3-pairing-tokens 14 || true) & nvs-status; exec sleep infinity'
 
 workspaces() {
@@ -274,19 +274,19 @@ tunnel_command_is_current primary.example.com \
 
 echo "6. startup-windows rebuilds a tunnel that lacks its T3 Code forward"
 TRANSPORT_STATE=connected
-TUNNEL_FORWARDS="7001:7001,16767:6767"
+TUNNEL_FORWARDS="7001:7001,30000-30999:7000-7999,16767:6767"
 if tunnel_command_is_current primary.example.com; then
   fail "tunnel without its T3 Code forward was classified as current"
 fi
 
 echo "6b. startup-windows rebuilds a tunnel that forwards a T3 Code server per checkout"
-TUNNEL_FORWARDS="7001:7001,16767:6767,41781:4781,41782:4782"
+TUNNEL_FORWARDS="7001:7001,30000-30999:7000-7999,16767:6767,41781:4781,41782:4782"
 if tunnel_command_is_current primary.example.com; then
   fail "tunnel with the old per-checkout T3 Code forwards was classified as current"
 fi
 
 echo "7. startup-windows rebuilds a tunnel whose session does not mint T3 Code pairing tokens"
-TUNNEL_FORWARDS="7001:7001,16767:6767,41780:4780"
+TUNNEL_FORWARDS="7001:7001,30000-30999:7000-7999,16767:6767,41780:4780"
 TUNNEL_REMOTE='nvs-status; exec sleep infinity'
 if tunnel_command_is_current primary.example.com; then
   fail "tunnel without the pairing-token step was classified as current"
@@ -298,16 +298,27 @@ fi
 
 echo "7b. a candidate with no devserver workspace needs no T3 Code forward"
 TUNNEL_HOST=standby.example.com
-TUNNEL_FORWARDS="7001:7001,26767:6767"
+TUNNEL_FORWARDS="7001:7001,31000-31999:7000-7999,26767:6767"
 tunnel_command_is_current standby.example.com \
   || fail "the standby's tunnel was rebuilt for a T3 Code forward no workspace uses"
 TUNNEL_HOST=primary.example.com
 
 echo "8. with T3 Code windows off, a tunnel without T3 Code forwards is current"
 STARTUP_T3_WINDOWS=0
-TUNNEL_FORWARDS="7001:7001,16767:6767"
+TUNNEL_FORWARDS="7001:7001,30000-30999:7000-7999,16767:6767"
 tunnel_command_is_current primary.example.com \
   || fail "tunnel without T3 Code forwards was rebuilt while T3 Code windows are off"
+
+echo "9. startup-windows rebuilds a hub tunnel from before its nvim range forward"
+STARTUP_T3_WINDOWS=1
+TUNNEL_FORWARDS="7001:7001,16767:6767,41780:4780"
+TUNNEL_REMOTE='($HOME/dotfiles/bin/t3-pairing-tokens 14 || true) & nvs-status; exec sleep infinity'
+if tunnel_command_is_current primary.example.com; then
+  fail "hub tunnel without the 7000-7999 range forward was classified as current"
+fi
+TUNNEL_FORWARDS="7001:7001,30000-30999:7000-7999,16767:6767,41780:4780"
+tunnel_command_is_current primary.example.com \
+  || fail "hub tunnel with the range forward was rebuilt"
 
 if [[ "$failures" -ne 0 ]]; then
   echo "nvs tunnel recovery tests: $failures failure(s)" >&2

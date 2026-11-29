@@ -161,7 +161,7 @@ echo "bash /Users/me/bin/nvs-tunnels $CCO --t3-pairing CCO-checkout1:~/checkout1
 echo "https://agentcloud.internalmeta.com/$S1" > "$SIM/url"
 nvs_open
 check "exit" "$?" "1"
-check "message" "$(calls notify)" "notify The CCO tunnel window on T predates --range; close it and rerun startup-windows, then alt-e again.;"
+check "message" "$(calls notify)" "notify The CCO tunnel on T predates --range: run startup-windows, which rebuilds it (approve Duo), then alt-e again.;"
 check "no new window" "$(calls ghostty)" ""
 
 echo "4b. a hub tunnel window with --range that is reconnecting is waited for"

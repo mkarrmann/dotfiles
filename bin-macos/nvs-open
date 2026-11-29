@@ -212,7 +212,7 @@ if ! tunnel_up; then
       die "Could not open a tunnel window for $host"
     aerospace move-node-to-workspace --window-id "$wid" "$TUNNEL_WORKSPACE" || true
   elif is_hub && ! pgrep -f "nvs-tunnels $(re_escape "$host") .*--range $base( |$)" >/dev/null 2>&1; then
-    die "The $prefix tunnel window on $TUNNEL_WORKSPACE predates --range; close it and rerun startup-windows, then alt-e again."
+    die "The $prefix tunnel on $TUNNEL_WORKSPACE predates --range: run startup-windows, which rebuilds it (approve Duo), then alt-e again."
   else
     echo "a tunnel window for $host is already connecting"
   fi

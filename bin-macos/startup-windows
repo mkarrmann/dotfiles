@@ -810,6 +810,9 @@ tunnel_command_is_current() {
   esac
   expected="${local_port}:${OMNIGENT_PORT}"
   echo "$cmds" | grep -F -- "-t " | grep -F -- "$expected" >/dev/null || return 1
+  # And the host's whole nvim range (nvs-tunnels --range), which bin-macos/nvs-open
+  # opens on-demand sessions through: a tunnel from before it is rebuilt.
+  echo "$cmds" | grep -F -- "-t " | grep -F -- ":7000-7999" >/dev/null || return 1
   if [[ "$STARTUP_T3_WINDOWS" == 1 ]]; then
     # Likewise the host's T3 Code forward and a session that mints a pool of
     # T3 Code pairing tokens (nvs-tunnels' remote command), so a tunnel started
