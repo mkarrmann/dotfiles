@@ -10,6 +10,9 @@ repo_context.setup()
 if vim.fn.has("mac") == 0 then
 	vim.env.http_proxy = vim.env.http_proxy or "http://fwdproxy:8080"
 	vim.env.https_proxy = vim.env.https_proxy or "http://fwdproxy:8080"
+	-- Without this Mason cannot download anything; see nvim/curl/.curlrc.
+	local this_file = vim.fn.resolve(debug.getinfo(1, "S").source:sub(2))
+	vim.env.CURL_HOME = vim.fn.fnamemodify(this_file, ":h:h:h") .. "/curl"
 end
 
 vim.g.obsidian_vault = require("lib.agent-session").resolve_vault_root()

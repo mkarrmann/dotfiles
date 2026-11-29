@@ -4,6 +4,22 @@ local META_NVIM_DIR = vim.fn.isdirectory("/usr/share/fb-editor-support/nvim") ==
 
 return {
 	{
+		-- npm on a devserver is a stub that refuses to install anything, so Mason
+		-- can never install the npm tools LazyVim's markdown extra asks for, and
+		-- would retry and fail on every start. Markdown linting uses rumdl
+		-- instead (plugins/overrides.lua).
+		"mason-org/mason.nvim",
+		opts = function(_, opts)
+			if vim.fn.has("mac") == 1 then
+				return
+			end
+			local npm_only = { ["markdownlint-cli2"] = true, ["markdown-toc"] = true }
+			opts.ensure_installed = vim.tbl_filter(function(tool)
+				return not npm_only[tool]
+			end, opts.ensure_installed or {})
+		end,
+	},
+	{
 		dir = META_NVIM_DIR,
 		name = "meta.nvim",
 		cond = function() return vim.fn.isdirectory(META_NVIM_DIR) == 1 end,
