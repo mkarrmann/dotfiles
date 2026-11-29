@@ -1,0 +1,46 @@
+# ~/.zshenv. Installed by ~/dotfiles/sync.sh from ~/dotfiles/zshenv.stub, which
+# overwrites any edit made here; the real config is ~/dotfiles/.zshenv.
+#
+# A regular file, not a link into ~/dotfiles: dotsync copies it to a new machine
+# before ~/dotfiles exists (dotfiles is excluded from dotsync), where a link
+# would dangle and zsh would load no config at all. Every zsh reads this file,
+# interactive or not, so the usual path is one test and a source.
+#
+# Without ~/dotfiles, clone it and run bin/machine-bootstrap, fully detached:
+# the Metamate node daemon captures the login environment with `zsh -l -i` and
+# waits for that shell's stdout and stderr to close. The lock directory doubles
+# as the backoff: a failed clone leaves it behind, and a later shell retries
+# once it is ten minutes old. Log: ~/.local/state/machine-bootstrap/log.
+if [ -r "$HOME/dotfiles/.zshenv" ]; then
+  . "$HOME/dotfiles/.zshenv"
+elif [ ! -e "$HOME/dotfiles" ] && [ -z "${DOTFILES_NO_BOOTSTRAP:-}" ]; then
+  _mb_state="${XDG_STATE_HOME:-$HOME/.local/state}/machine-bootstrap"
+  if [ -d "$_mb_state/lock" ] && [ -n "$(find "$_mb_state/lock" -maxdepth 0 -mmin +10 2>/dev/null)" ]; then
+    rmdir "$_mb_state/lock" 2>/dev/null
+  fi
+  if mkdir -p "$_mb_state" 2>/dev/null && mkdir "$_mb_state/lock" 2>/dev/null; then
+    (
+      cd / || exit 1
+      _mb_clone='
+        state=$1 dest=$HOME/dotfiles url=https://github.com/mkarrmann/dotfiles
+        export GIT_TERMINAL_PROMPT=0
+        tmp=$HOME/.dotfiles.clone.$$
+        echo "[$(date "+%F %T")] stub: no ~/dotfiles on $(hostname); cloning $url"
+        if git clone -q "$url" "$tmp" ||
+          { rm -rf "$tmp"; https_proxy=http://fwdproxy:8080 git clone -q "$url" "$tmp"; }; then
+          if [ -e "$dest" ]; then rm -rf "$tmp"; else mv "$tmp" "$dest"; fi
+          rmdir "$state/lock"
+          exec "$dest/bin/machine-bootstrap"
+        fi
+        rm -rf "$tmp"
+        echo "[$(date "+%F %T")] stub: clone failed; a shell retries in 10 minutes"
+        exit 1'
+      if command -v setsid >/dev/null 2>&1; then
+        setsid sh -c "$_mb_clone" machine-bootstrap-clone "$_mb_state" </dev/null >>"$_mb_state/log" 2>&1 &
+      else
+        nohup sh -c "$_mb_clone" machine-bootstrap-clone "$_mb_state" </dev/null >>"$_mb_state/log" 2>&1 &
+      fi
+    )
+  fi
+  unset _mb_state
+fi

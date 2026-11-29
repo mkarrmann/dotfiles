@@ -68,6 +68,40 @@ link_one() {
   echo "linked $dst -> $src"
 }
 
+# Install a generated copy of src at dst. For a file that must work before
+# ~/dotfiles exists, which a link into it cannot. Replaces a link into dotfiles
+# (what older syncs installed) or an older copy, each atomically, so a shell
+# reading the old file is unaffected. Anything else at dst is reported, not
+# overwritten.
+install_copy() {
+  local src="$1"
+  local dst="$2"
+  local marker="Installed by ~/dotfiles/sync.sh"
+  local tmp
+
+  if [[ -f "$dst" && ! -L "$dst" ]] && cmp -s "$src" "$dst"; then
+    return 0
+  fi
+  if [[ -L "$dst" ]]; then
+    case "$(readlink "$dst")" in
+      "$DOTFILES_DIR"/* | "$HOME"/dotfiles/*) ;;
+      *)
+        CONFLICTS+=("$dst -> $(readlink "$dst") (expected a copy of $src)")
+        return 0
+        ;;
+    esac
+  elif [[ -e "$dst" ]] && ! grep -qF "$marker" "$dst"; then
+    CONFLICTS+=("$dst — real file not installed by sync.sh, shadowing $src [move its content into dotfiles first]")
+    return 0
+  fi
+  tmp="$(mktemp "$dst.XXXXXX")" &&
+    cp "$src" "$tmp" &&
+    chmod 644 "$tmp" &&
+    mv -f "$tmp" "$dst" ||
+    { rm -f "$tmp"; echo "ERROR: could not install $dst" >&2; return 1; }
+  echo "installed $dst (copy of $src)"
+}
+
 sync_link_dir() {
   local src_dir="$1"
   local dst_dir="$2"
@@ -343,7 +377,6 @@ for f in \
   .bash_profile \
   .zshrc \
   .zprofile \
-  .zshenv \
   .screenrc \
   .inputrc \
   .tmux.conf \
@@ -351,6 +384,9 @@ for f in \
 do
   link_one "$DOTFILES_DIR/$f" "$HOME/$f"
 done
+# A copy, not a link: on a new machine it is what clones dotfiles in the first
+# place (see the file itself).
+install_copy "$DOTFILES_DIR/zshenv.stub" "$HOME/.zshenv"
 
 # Neovim
 mkdir -p "$HOME/.config/nvim" "$HOME/.config/nvim/lua/config" "$HOME/.config/nvim/lua/plugins" "$HOME/.config/nvim/lua/lib"

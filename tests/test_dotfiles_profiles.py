@@ -453,6 +453,7 @@ class SyncProfileTest(ProfileFixture):
         sources = (
             ".shell_env", ".shellrc", ".shell_aliases", ".shell_functions",
             ".bashrc", ".bash_profile", ".zshrc", ".zprofile", ".zshenv",
+            "zshenv.stub",
             ".screenrc", ".inputrc", ".tmux.conf", ".git-prompt.sh",
             "nvim_init.lua", "nvim/lazy-lock.json", "nvim/local/config/meta.lua",
             "nvim/local/plugins/meta.lua", "wofi_config", "sway_config", "ghostty_config",
@@ -477,6 +478,7 @@ class SyncProfileTest(ProfileFixture):
             path = self.dotfiles / source
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
+        shutil.copy2(ROOT / "zshenv.stub", self.dotfiles / "zshenv.stub")
         shutil.copy2(ROOT / "bin/omnigent-desktop-ensure", self.dotfiles / "bin/omnigent-desktop-ensure")
         recorder = 'printf "%s %s profile=%s\\n" "${0##*/}" "$*" "${DOTFILES_PROFILE:-}" >> "$TEST_CALLS"'
         for helper in (
@@ -598,6 +600,29 @@ class SyncProfileTest(ProfileFixture):
         local.write_text('require("config.meta")\nvim.g.machine_specific = true\n')
         self.assert_success(self.run_script(self.script))
         self.assertIn("machine_specific", local.read_text())
+
+    def test_zshenv_is_a_copy_that_replaces_the_old_link_and_spares_foreign_files(self):
+        zshenv = self.home / ".zshenv"
+        stub = (self.dotfiles / "zshenv.stub").read_text()
+        zshenv.symlink_to(self.dotfiles / ".zshenv")
+        result = self.run_script(self.script)
+        self.assert_success(result)
+        self.assertFalse(zshenv.is_symlink())
+        self.assertEqual(zshenv.read_text(), stub)
+        self.assertNotIn(".zshenv", result.stderr)
+        inode = zshenv.stat().st_ino
+        result = self.run_script(self.script)
+        self.assertNotIn("installed", result.stdout)
+        self.assertEqual(zshenv.stat().st_ino, inode)
+        # An older stub is replaced; a file sync.sh did not write is not.
+        zshenv.write_text(stub.replace("ten minutes", "five minutes"))
+        self.assert_success(self.run_script(self.script))
+        self.assertEqual(zshenv.read_text(), stub)
+        zshenv.write_text("export MINE=1\n")
+        result = self.run_script(self.script)
+        self.assert_success(result)
+        self.assertEqual(zshenv.read_text(), "export MINE=1\n")
+        self.assertIn(str(zshenv), result.stderr)
 
     def test_config_scope_on_a_mac_loads_no_launchd_jobs(self):
         self.env["DOTFILES_PROFILE"] = "work"
