@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One request per connection on nvs-control.socket (127.0.0.1:7999), which the
+# One request per connection on nvs-control.socket (port 7999 on loopback), which the
 # Mac reaches through the host's tunnel (bin-macos/nvs-tunnels --range): it is
 # how bin-macos/nvs-open asks a host for an nvim in a workspace without a shell
 # there. Requests and replies are one line each:

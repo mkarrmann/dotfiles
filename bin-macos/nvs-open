@@ -154,7 +154,7 @@ prefix="$(host_prefix "$host")"
 control_port=$((base + 999))
 
 control() {
-  printf '%s\n' "$1" | nc -w "${2:-5}" 127.0.0.1 "$control_port" 2>/dev/null | head -n 1
+  nvs-control-request "$control_port" "$1" "${2:-5}"
 }
 
 re_escape() { printf '%s' "$1" | sed 's/[][\\.*^$+?(){}|]/\\&/g'; }

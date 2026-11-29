@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # bin-macos/nvs-open against a simulated desktop: stub aerospace (a window list
 # in $SIM/windows.json), chrome-window-url (the focused Metamate window's URL),
-# osascript (new Ghostty windows, notifications), agentcloudctl (session locations) and nc (each host's
-# nvs-control, up once its tunnel window exists). Asserts on the windows it
+# osascript (new Ghostty windows, notifications), agentcloudctl (session locations) and nvs-control-request (each
+# host's nvs-control, up once its tunnel window exists). Asserts on the windows it
 # opens, where it puts them, and the host and slot state it keeps.
 set -uo pipefail
 
@@ -63,12 +63,13 @@ cat > "$BIN/agentcloudctl" <<EOF
 cat "$SIM/inspect/\$3.json" 2>/dev/null
 EOF
 
-# nc -w N 127.0.0.1 PORT: the nvs-control of the host whose tunnel holds PORT.
-cat > "$BIN/nc" <<EOF
+# nvs-control-request PORT REQUEST: the nvs-control of the host whose tunnel
+# holds PORT; nothing when none does.
+cat > "$BIN/nvs-control-request" <<EOF
 #!/bin/bash
-port="\${@: -1}"
-[[ -e "$SIM/up/\$port" ]] || exit 1
-read -r verb _rest
+port="\$1"
+[[ -e "$SIM/up/\$port" ]] || exit 0
+read -r verb _rest <<< "\$2"
 case "\$verb" in
   ping) echo "ok \$(cat "$SIM/up/\$port")" ;;
   ensure) cat "$SIM/ensure" ;;

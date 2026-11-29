@@ -7,7 +7,10 @@
 Description=nvs control port (on-demand headless nvim sessions)
 
 [Socket]
+# Both loopbacks: "localhost" is ::1 first on these hosts, so that is where ET's
+# forwards connect (and where the nvim servers listen); 127.0.0.1 for local use.
 ListenStream=127.0.0.1:7999
+ListenStream=[::1]:7999
 Accept=yes
 
 [Install]

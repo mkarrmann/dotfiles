@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# nvs-control-request PORT REQUEST [TIMEOUT]: send one line to a host's
+# nvs-control through its tunnel (bin-macos/nvs-tunnels --range puts it on
+# BASE+999) and print the one-line reply; nothing when no tunnel listens there.
+#
+# Not `nc`: macOS's half-closes the connection when its input ends, and ET then
+# drops it before the reply comes back. bash's /dev/tcp keeps it open.
+port="${1:?usage: nvs-control-request PORT REQUEST [TIMEOUT]}"
+request="${2:?usage: nvs-control-request PORT REQUEST [TIMEOUT]}"
+reply=""
+exec 3<>"/dev/tcp/127.0.0.1/$port" 2>/dev/null || exit 0
+printf '%s\n' "$request" >&3
+IFS= read -r -t "${3:-5}" reply <&3 || true
+exec 3>&-
+printf '%s\n' "$reply"
