@@ -14,7 +14,8 @@ set -uo pipefail
 
 DOTFILES_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 DOTFILES_PROFILE="$("$DOTFILES_DIR/bin/dotfiles-profile")" || exit 1
-export DOTFILES_DIR DOTFILES_PROFILE
+DOTFILES_SCOPE="$("$DOTFILES_DIR/bin/dotfiles-scope")" || exit 1
+export DOTFILES_DIR DOTFILES_PROFILE DOTFILES_SCOPE
 
 # --force: restart services that would otherwise wait for active turns to end
 # (the Omnigent server, omnigent-opencode's daemon), interrupting those turns.
@@ -77,7 +78,17 @@ fi
 # Cross-agent plugin install: uninstalls dropped plugins, cleans orphan caches,
 # installs everything in plugins.list across all agents. No-op if agent-market
 # is not on PATH (skips with a single warning).
-if [[ "$DOTFILES_PROFILE" == work ]]; then
+#
+# The config scope (bin/dotfiles-scope) stops here: no Omnigent install, hub
+# routing, editor sessions, T3 Code, or service convergence, so a throwaway box
+# never registers as an execution host. Stage 4's tool installs still run.
+if [[ "$DOTFILES_SCOPE" == config ]]; then
+  echo "[config scope] skipping Omnigent, editor sessions and service convergence"
+  if [[ "$DOTFILES_PROFILE" == work ]]; then
+    "$DOTFILES_DIR/agent_config/bootstrap-plugins" ||
+      warn "agent_config/bootstrap-plugins failed"
+  fi
+elif [[ "$DOTFILES_PROFILE" == work ]]; then
   "$DOTFILES_DIR/agent_config/bootstrap-plugins" ||
     warn "agent_config/bootstrap-plugins failed"
 
@@ -346,7 +357,7 @@ fi
 # and reports whether its local CA is trusted -- it deliberately does not TRUST
 # it here, since that needs sudo and this script runs unattended at login.
 # See bin-macos/omnigent-tls-ensure.
-if [[ "$DOTFILES_PROFILE" == work ]]; then
+if [[ "$DOTFILES_PROFILE" == work && "$DOTFILES_SCOPE" == full ]]; then
   "$DOTFILES_DIR/bin-macos/omnigent-tls-ensure" \
       || warn "omnigent-tls-ensure failed (desktop app may not connect)"
 fi

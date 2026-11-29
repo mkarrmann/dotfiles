@@ -35,11 +35,19 @@ class ProfileFixture(unittest.TestCase):
             "TEST_CALLS": str(self.log),
             "TEST_PLATFORM": "Linux",
             "TEST_HOST": "desktop.example.net",
+            # Tests written before the config scope existed exercise the full
+            # one; the scope tests below delete this to reach auto-detection.
+            "DOTFILES_SCOPE": "full",
             "LC_ALL": "C",
         }
         self.stub(self.bin / "hostname", 'printf "%s\\n" "$TEST_HOST"')
         self.stub(self.bin / "uname", 'printf "%s\\n" "$TEST_PLATFORM"')
         shutil.copy2(ROOT / "bin/dotfiles-profile", self.dotfiles / "bin/dotfiles-profile")
+        shutil.copy2(ROOT / "bin/dotfiles-scope", self.dotfiles / "bin/dotfiles-scope")
+        self.stub(
+            self.dotfiles / "bin/omnigent-server-url",
+            '[[ "${1:-}" == --is-candidate && -n "${TEST_HUB_CANDIDATE:-}" ]]',
+        )
 
     def stub(self, path, body):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -129,6 +137,55 @@ class DotfilesProfileTest(ProfileFixture):
         self.assertNotEqual(result.returncode, 0)
 
 
+class DotfilesScopeTest(ProfileFixture):
+    def setUp(self):
+        super().setUp()
+        del self.env["DOTFILES_SCOPE"]
+
+    def scope(self):
+        result = self.run_script(self.dotfiles / "bin/dotfiles-scope")
+        self.assert_success(result)
+        return result.stdout.strip()
+
+    def test_work_linux_off_the_hub_hosts_is_config_only(self):
+        self.env["TEST_HOST"] = "devvm60090.prn0.facebook.com"
+        self.assertEqual(self.scope(), "config")
+
+    def test_hub_candidates_desktops_and_the_work_mac_are_full(self):
+        self.env["TEST_HOST"] = "devvm20365.cco0.facebook.com"
+        self.env["TEST_HUB_CANDIDATE"] = "1"
+        self.assertEqual(self.scope(), "full")
+        del self.env["TEST_HUB_CANDIDATE"]
+        self.env["TEST_HOST"] = "desktop.example.net"
+        for platform in ("Linux", "Darwin"):
+            with self.subTest(platform=platform):
+                self.env["TEST_PLATFORM"] = platform
+                self.assertEqual(self.scope(), "full")
+        self.env["TEST_PLATFORM"] = "Darwin"
+        self.stub(self.bin / "x2ssh", "exit 99")
+        self.assertEqual(self.scope(), "full")
+
+    def test_explicit_scope_overrides_detection(self):
+        self.env["TEST_HOST"] = "devvm60090.prn0.facebook.com"
+        scope_file = self.home / ".config/dotfiles/scope"
+        scope_file.parent.mkdir(parents=True)
+        scope_file.write_text("full\n")
+        self.assertEqual(self.scope(), "full")
+        self.env["DOTFILES_SCOPE"] = "auto"
+        self.assertEqual(self.scope(), "config")
+        self.env["TEST_HOST"] = "desktop.example.net"
+        self.env["DOTFILES_SCOPE"] = "config"
+        self.assertEqual(self.scope(), "config")
+
+    def test_invalid_scope_fails_before_setup(self):
+        for value in ("services", "FULL"):
+            with self.subTest(value=value):
+                self.env["DOTFILES_SCOPE"] = value
+                result = self.run_script(self.dotfiles / "bin/dotfiles-scope")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue(result.stderr.strip())
+
+
 class InitProfileTest(ProfileFixture):
     def setUp(self):
         super().setUp()
@@ -212,6 +269,18 @@ class InitProfileTest(ProfileFixture):
                 self.assertLess(config, agents, calls)
                 self.assertTrue(all("profile=desktop" in line for line in calls), calls)
                 self.assertTrue(all(line.endswith(f"dotfiles={self.dotfiles}") for line in calls), calls)
+
+    def test_config_scope_installs_tools_but_no_omnigent_or_services(self):
+        del self.env["DOTFILES_SCOPE"]
+        self.env["DOTFILES_PROFILE"] = "work"
+        self.env["TEST_HOST"] = "devvm60090.prn0.facebook.com"
+        result = self.run_script(self.script)
+        self.assert_success(result)
+        calls = self.calls()
+        for helper in ("sync.sh", "bootstrap-plugins", "stylua-ensure", "marksman-ensure", "gh-ensure"):
+            self.assertTrue(any(line.startswith(helper + " ") for line in calls), calls)
+        forbidden = ("omnigent-", "t3-ensure ", "systemctl ", "launchctl ")
+        self.assertFalse(any(line.startswith(forbidden) for line in calls), calls)
 
     def test_install_phase_does_not_open_the_watcher_database(self):
         for candidate in (False, True):
@@ -491,6 +560,32 @@ class SyncProfileTest(ProfileFixture):
         self.assertEqual(host_unit.resolve(), self.dotfiles / "systemd/omnigent-host.service")
         self.assertEqual(watcher_unit.resolve(), self.dotfiles / "systemd/omnigent-watcher.service")
         self.assertNotIn("SHADOWED", result.stdout)
+
+    def test_config_scope_sync_links_config_and_stages_no_services(self):
+        del self.env["DOTFILES_SCOPE"]
+        self.env["DOTFILES_PROFILE"] = "work"
+        self.env["TEST_HOST"] = "devvm60090.prn0.facebook.com"
+        result = self.run_script(self.script)
+        self.assert_success(result)
+        self.assertIn("scope: config", result.stdout)
+        calls = self.calls()
+        self.assertFalse(any(line.startswith(("systemctl ", "launchctl ")) for line in calls), calls)
+        self.assertFalse((self.home / ".config/systemd/user").exists())
+        self.assertFalse((self.home / ".config/environment.d/omnigent.conf").exists())
+        self.assertTrue((self.home / ".zshrc").is_symlink())
+        self.assertTrue((self.home / ".config/nvim/init.lua").is_symlink())
+        self.assertTrue(any(line.startswith("sync-mcps ") for line in calls), calls)
+        settings = json.loads(self.settings.read_text())
+        self.assertEqual(settings["statusLine"]["command"], "~/.claude/statusline.sh")
+        self.assertIn("WorktreeCreate", settings["hooks"])
+
+    def test_config_scope_on_a_mac_loads_no_launchd_jobs(self):
+        self.env["DOTFILES_PROFILE"] = "work"
+        self.env["DOTFILES_SCOPE"] = "config"
+        self.env["TEST_PLATFORM"] = "Darwin"
+        self.assert_success(self.run_script(self.script))
+        self.assertFalse(any(line.startswith("launchctl ") for line in self.calls()), self.calls())
+        self.assertFalse((self.home / "Library/LaunchAgents").exists())
 
     def test_work_sync_keeps_internal_services_and_settings(self):
         self.env["DOTFILES_PROFILE"] = "work"

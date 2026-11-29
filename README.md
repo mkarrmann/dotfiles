@@ -20,6 +20,16 @@ and Mac client jobs.
 On Linux it discovers routing before running dependent Omnigent setup; failure
 skips those dependent steps, while declared Neovim sessions can still start.
 
+A second axis, `bin/dotfiles-scope`, sets how far setup reaches. `full` is the
+above. `config` links shell, editor and agent config and installs tools, but
+stages, enables and converges no service: no systemd units, launchd jobs,
+Omnigent hub or host, nvs sessions or watchers, so nothing registers the box as
+an execution host. `auto` picks `config` on a work Linux machine that is not one
+of the two hub devservers in `omnigent_config/topology.env` (OnDemands, including
+the ones Metamate reserves) and `full` everywhere else. Override it like the
+profile, with `DOTFILES_SCOPE` or `~/.config/dotfiles/scope`, but note that
+`~/.config` is dotsynced, so that file reaches every machine.
+
 ### Omnigent config is universal
 
 `omnigent_config/` applies on every profile. Every Omnigent process on a

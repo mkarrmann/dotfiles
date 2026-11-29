@@ -7,12 +7,17 @@
 #
 # Run this after editing dotfiles. For a full machine setup that also installs
 # tools and converges live services, run init.sh (which runs this first).
+#
+# In the config scope (bin/dotfiles-scope: throwaway work boxes such as
+# OnDemands) it stages no units or jobs at all, only config.
 set -uo pipefail
 
 DOTFILES_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 DOTFILES_PROFILE="$("$DOTFILES_DIR/bin/dotfiles-profile")" || exit 1
 export DOTFILES_DIR DOTFILES_PROFILE
-echo "[dotfiles] profile: $DOTFILES_PROFILE"
+DOTFILES_SCOPE="$("$DOTFILES_DIR/bin/dotfiles-scope")" || exit 1
+export DOTFILES_SCOPE
+echo "[dotfiles] profile: $DOTFILES_PROFILE, scope: $DOTFILES_SCOPE"
 
 CONFLICTS=()
 SKILL_ISSUES=()
@@ -959,7 +964,7 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   # across system upgrades is more predictable when the file is
   # materialized. sync_launchd_plist only reloads a job when its plist
   # content actually changed.
-  if [[ "$DOTFILES_PROFILE" == work ]]; then
+  if [[ "$DOTFILES_PROFILE" == work && "$DOTFILES_SCOPE" == full ]]; then
     mkdir -p "$HOME/Library/LaunchAgents" \
              "$HOME/.local/state/omnigent-host" \
              "$HOME/.local/state/omnigent-tls" \
@@ -995,7 +1000,7 @@ fi
 # writes the environment file, and enables units so they start at boot. It does
 # NOT restart, reconcile, remount, or otherwise disturb anything already
 # running — that live convergence belongs to init.sh and the reconcile timer.
-if [[ "$DOTFILES_PROFILE" == work && "$(uname -s)" == "Linux" ]] && command -v systemctl &>/dev/null; then
+if [[ "$DOTFILES_PROFILE" == work && "$DOTFILES_SCOPE" == full && "$(uname -s)" == "Linux" ]] && command -v systemctl &>/dev/null; then
   # Switching back from desktop restores only our own alternate units.
   for unit_name in omnigent-host.service omnigent-watcher.service; do
     profile_unit="$HOME/.config/systemd/user/$unit_name"
@@ -1087,12 +1092,12 @@ if [[ "$DOTFILES_PROFILE" == work && "$(uname -s)" == "Linux" ]] && command -v s
     || echo "WARNING: failed to enable omnigent-logrotate.timer" >&2
 fi
 
-if [[ "$DOTFILES_PROFILE" == desktop ]]; then
+if [[ "$DOTFILES_PROFILE" == desktop && "$DOTFILES_SCOPE" == full ]]; then
   "$DOTFILES_DIR/bin/omnigent-desktop-ensure" --stage ||
     echo "WARNING: desktop Omnigent service staging failed" >&2
 fi
 
-if [[ "$DOTFILES_PROFILE" == desktop && "$(uname -s)" == Linux ]]; then
+if [[ "$DOTFILES_PROFILE" == desktop && "$DOTFILES_SCOPE" == full && "$(uname -s)" == Linux ]]; then
   # Memory-capped slice for workspace terminals; see the comment in the file.
   # Staged only: systemd loads it the first time app-scope launches into it.
   mkdir -p "$HOME/.config/systemd/user"

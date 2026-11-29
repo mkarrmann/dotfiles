@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Resolve how much of the machine sync.sh and init.sh manage, without changing
+# local state. Orthogonal to bin/dotfiles-profile, which picks the role (work or
+# desktop); this picks the reach:
+#
+#   full    config, tools, and the services the profile runs: systemd units,
+#           launchd jobs, the Omnigent hub/host, nvs sessions, watchers.
+#   config  config and tools only: shell, editor, agent config and skills. Never
+#           stages, enables or converges a service, so nothing registers the
+#           machine as an Omnigent execution host.
+#
+# auto picks config on a work Linux machine that is not one of the two hub
+# devservers in omnigent_config/topology.env (OnDemands and other throwaway
+# boxes, including the ones Metamate reserves), and full everywhere else.
+set -euo pipefail
+
+here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+scope="${DOTFILES_SCOPE:-}"
+scope_file="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/scope"
+if [[ -z "$scope" && -f "$scope_file" ]]; then
+  scope="$(cat "$scope_file")"
+fi
+case "${scope:-auto}" in
+  full|config) printf '%s\n' "$scope"; exit 0 ;;
+  auto) ;;
+  *) echo "Invalid dotfiles scope '$scope': expected auto, full, or config" >&2; exit 2 ;;
+esac
+
+profile="$("$here/dotfiles-profile")"
+if [[ "$profile" == work && "$(uname -s)" == Linux ]] &&
+  ! "$here/omnigent-server-url" --is-candidate; then
+  echo config
+else
+  echo full
+fi
