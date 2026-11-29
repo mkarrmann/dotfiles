@@ -50,8 +50,8 @@ CHROME_BUNDLE="com.google.Chrome"
 CHROME_APP_BUNDLE_PREFIX="com.google.Chrome.app."
 GHOSTTY_BUNDLE="com.mitchellh.ghostty"
 TUNNEL_WAIT="${NVS_OPEN_TUNNEL_WAIT:-300}"
-# Local port blocks, one per host. Under macOS's ephemeral range (49152+).
-BASE_FIRST=30000
+# Local port blocks, one per host: the hubs' 30000 and 31000, then 32000 up to
+# this, under macOS's ephemeral range (49152+).
 BASE_LAST=48000
 
 mkdir -p "$STATE_DIR"
@@ -68,6 +68,8 @@ notify() {
 }
 
 die() { notify "$1"; exit 1; }
+
+re_escape() { printf '%s' "$1" | sed 's/[][\\.*^$+?(){}|]/\\&/g'; }
 
 # ── Arguments ─────────────────────────────────────────────────────────
 
@@ -123,6 +125,13 @@ workspaces_json="$("$SCRIPT_DIR/workspaces" --json 2>/dev/null || echo '{"worksp
 primary_fqdn="$("$SCRIPT_DIR/../bin/omnigent-server-url" --primary 2>/dev/null || true)"
 standby_fqdn="$("$SCRIPT_DIR/../bin/omnigent-server-url" --standby 2>/dev/null || true)"
 
+free_base() {
+  local b
+  for ((b = 32000; b <= BASE_LAST; b += 1000)); do
+    awk -v b="$b" '$2 == b { found = 1 } END { exit !found }' "$HOSTS_FILE" || { echo "$b"; return 0; }
+  done
+}
+
 # The hubs' blocks are fixed, so their startup-windows tunnel rows can name
 # them; other hosts take the next free block.
 host_base() {
@@ -133,10 +142,20 @@ host_base() {
   esac
   base="$(awk -v h="$h" '$1 == h { print $2; exit }' "$HOSTS_FILE")"
   if [[ -z "$base" ]]; then
-    for ((base = 32000; base <= BASE_LAST; base += 1000)); do
-      awk -v b="$base" '$2 == b { found = 1 } END { exit !found }' "$HOSTS_FILE" || break
-    done
-    (( base <= BASE_LAST )) || die "No free local port block for $h; prune $HOSTS_FILE"
+    base="$(free_base)"
+    if [[ -z "$base" ]]; then
+      # Every block is taken: free those of machines with no tunnel running
+      # (nvs-tunnels stops once a machine goes away).
+      local known
+      while read -r known _; do
+        [[ -n "$known" ]] || continue
+        pgrep -f "nvs-tunnels $(re_escape "$known") " >/dev/null 2>&1 && continue
+        awk -v k="$known" '$1 != k' "$HOSTS_FILE" > "$HOSTS_FILE.tmp" && mv "$HOSTS_FILE.tmp" "$HOSTS_FILE"
+        echo "freed the port block of $known (no tunnel running)" >&2
+      done < "$HOSTS_FILE"
+      base="$(free_base)"
+    fi
+    [[ -n "$base" ]] || die "No free local port block for $h: every one in $HOSTS_FILE has a tunnel running."
     printf '%s %s\n' "$h" "$base" >> "$HOSTS_FILE"
   fi
   echo "$base"
@@ -157,7 +176,6 @@ control() {
   nvs-control-request "$control_port" "$1" "${2:-5}"
 }
 
-re_escape() { printf '%s' "$1" | sed 's/[][\\.*^$+?(){}|]/\\&/g'; }
 
 # Whether $host's nvs-control answers on its block. Another machine answering
 # there (the hubs' blocks are named twice: here by role, in startup-windows'

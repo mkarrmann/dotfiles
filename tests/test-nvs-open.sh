@@ -171,6 +171,20 @@ check "exit" "$?" "0"
 check "old window closed, new one opened" "$(calls 'close|ghostty devvm9392: tunnels')" \
   "close 30;ghostty devvm9392: tunnels | nvs-tunnels $OD --range 32000 --label devvm9392;"
 
+echo "3c. with every port block taken, a machine with no tunnel running gives its up"
+desktop
+cp "$STATE/hosts" "$SANDBOX/hosts.saved"
+: > "$STATE/hosts"
+for ((b = 32000; b <= 48000; b += 1000)); do echo "host$b.example.com $b" >> "$STATE/hosts"; done
+echo "bash /Users/me/bin/nvs-tunnels host32000.example.com --range 32000 --label host32000" > "$SIM/procs"
+echo "https://agentcloud.internalmeta.com/$S2" > "$SIM/url"
+echo "ok devvm9392-data-repos 7000 /data/repos" > "$SIM/ensure"
+nvs_open
+check "exit" "$?" "0"
+check "the live one kept, the dead ones freed, the new machine on the first free block" \
+  "$(tr '\n' ';' < "$STATE/hosts")" "host32000.example.com 32000;$OD 33000;"
+cp "$SANDBOX/hosts.saved" "$STATE/hosts"
+
 echo "4. a hub tunnel window from before --range is refused, not doubled"
 desktop
 rm -f "$SIM/up/30999"
