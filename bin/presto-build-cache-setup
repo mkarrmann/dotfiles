@@ -12,7 +12,21 @@
 #           reduced-POM fix silently installed full POMs from older entries)
 # Idempotent; rerun after the fork changes. ~/.localrc falls back to plain
 # mvn when dist/ is missing, so a devserver without this still builds.
+#
+# --from-remote [--no-seed]: for a fresh box that reads the remote cache
+# (PRESTO_BUILD_CACHE_REMOTE=read). Instead of building the fork, download the
+# toolchain the writer published to Manifold and unpack its seed of third-party
+# dependencies into ~/.m2/repository (see presto-build-cache-remote).
 set -euo pipefail
+
+from_remote=0 seed=1
+for arg; do
+  case "$arg" in
+    --from-remote) from_remote=1 ;;
+    --no-seed) seed=0 ;;
+    *) echo "usage: ${0##*/} [--from-remote [--no-seed]]" >&2; exit 2 ;;
+  esac
+done
 
 BUILD_ROOT=${BUILD_ROOT:-/data/users/$USER/builds}
 C=$BUILD_ROOT/maven-build-cache
@@ -29,6 +43,20 @@ TOOLS_REPO=$C/m2-tools
 log() { printf '%s\n' "$*" >&2; }
 
 mkdir -p "$C/dist" "$C/ext"
+
+if (( from_remote )); then
+  PRESTO_BUILD_CACHE_DIR=$C "$DOTFILES/bin/presto-build-cache-remote" fetch-toolchain
+  if (( seed )); then
+    "$DOTFILES/bin/presto-build-cache-remote" fetch-seed "$HOME/.m2/repository"
+  fi
+  settings=$HOME/fbsource/fbcode/javafoundations/mvn/src/main/resources/settings.xml
+  if [[ ! -e "$HOME/.m2/settings.xml" && -f "$settings" ]]; then
+    ln -s "$settings" "$HOME/.m2/settings.xml"
+  fi
+  ln -sfn "$DOTFILES/maven/build-cache-config.xml" "$C/config.xml"
+  log "ready: $MVN, extension $(readlink "$C/ext/lib"), config -> $(readlink "$C/config.xml")"
+  exit 0
+fi
 
 if [[ ! -x "$MVN" ]]; then
   log "fetching Maven $MAVEN_VERSION"
