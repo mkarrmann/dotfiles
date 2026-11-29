@@ -54,6 +54,7 @@ if (( from_remote )); then
     ln -s "$settings" "$HOME/.m2/settings.xml"
   fi
   ln -sfn "$DOTFILES/maven/build-cache-config.xml" "$C/config.xml"
+  if (( seed )); then touch "$C/remote-reader"; fi
   log "ready: $MVN, extension $(readlink "$C/ext/lib"), config -> $(readlink "$C/config.xml")"
   exit 0
 fi
