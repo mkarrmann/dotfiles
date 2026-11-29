@@ -96,7 +96,7 @@ echo "== startup-windows agrees with the table =="
 STARTUP="$ROOT/bin-macos/startup-windows"
 [[ -r "$STARTUP" ]] || fail "startup-windows not readable: $STARTUP"
 
-sw_rows="$(sed -n '/^WORKSPACES=(/,/^)/p' "$STARTUP" | grep -oE '"[^"]*"' | tr -d '"')"
+sw_rows="$(sed -n '/^WORKSPACES=($/,/^)/p' "$STARTUP" | grep -oE '"[^"]*"' | tr -d '"')"
 
 # Every declared workspace needs an omnigent slot, or it never gets a window to
 # pin and silently keeps the app-global default.
