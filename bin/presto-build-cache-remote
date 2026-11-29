@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# The Manifold side of the Presto Maven build cache (see presto-build-cache-setup
+# and _mbc_install in ~/.localrc). A writer (Matt's devserver) uploads what it
+# builds; a fresh box reads it back through the extension's "command" transport,
+# which runs `manifold getr` itself, so reading needs nothing from here beyond
+# the bootstrap.
+#
+#   upload             upload the local cache entries not uploaded yet
+#   publish-toolchain  upload Maven and the extension (dist/ + ext/lib-<commit>)
+#   publish-seed [REPO]
+#                      upload a Maven local repository minus the artifacts the
+#                      cache restores (Presto's own modules): third-party
+#                      dependencies, Nexus metadata, Node/Yarn for presto-ui
+#   fetch-toolchain    install the published toolchain into $MBC
+#   fetch-seed [REPO]  unpack the published seed into REPO (default ~/.m2/repository),
+#                      never overwriting a file already there
+#
+# Remote layout under $PRESTO_BUILD_CACHE_REMOTE_BASE:
+#   cache-<commit>/v1.2/<groupId>/<artifactId>/<checksum>/...  one entry per build,
+#       the files of the local entry's local/ directory; buildinfo.xml is uploaded
+#       last, so an entry without it is incomplete and readers treat it as missing
+#   toolchain/toolchain-<commit>.tar.zst, toolchain/LATEST (holds the file name)
+#   seed/m2-seed-<UTC time>.tar.zst, seed/LATEST
+# The extension commit names the cache, as it does locally: entries written by one
+# extension build can lack what another restores.
+#
+# Everything is written with a TTL (PRESTO_BUILD_CACHE_TTL seconds, default 7
+# days). Uploads are idempotent: entry paths are content addressed, puts use
+# --ignoreExisting, and a state file remembers what was uploaded and when; an
+# entry is uploaded again once its TTL has passed.
+#
+# Environment:
+#   BUILD_ROOT                       default /data/users/$USER/builds
+#   PRESTO_BUILD_CACHE_DIR           default $BUILD_ROOT/maven-build-cache
+#   PRESTO_BUILD_CACHE_REMOTE_BASE   default presto_query_info_test/tree/$USER/maven-build-cache
+#   PRESTO_BUILD_CACHE_TTL           default 604800
+#   PRESTO_BUILD_CACHE_JOBS          parallel entry uploads, default 8
+#   MANIFOLD_CAT_TOKEN_PATH          passed as -cat-token-path when set (boxes without a user cert)
+set -euo pipefail
+
+BUILD_ROOT=${BUILD_ROOT:-/data/users/$USER/builds}
+MBC=${PRESTO_BUILD_CACHE_DIR:-$BUILD_ROOT/maven-build-cache}
+BASE=${PRESTO_BUILD_CACHE_REMOTE_BASE:-presto_query_info_test/tree/$USER/maven-build-cache}
+TTL=${PRESTO_BUILD_CACHE_TTL:-604800}
+JOBS=${PRESTO_BUILD_CACHE_JOBS:-8}
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/presto-build-cache
+MAVEN_DIST=apache-maven-3.9.12
+
+log() { printf '%s %s\n' "$(date +%T)" "$*" >&2; }
+die() { log "error: $*"; exit 1; }
+
+# The CLI prints C++ and Python warnings on every call; keep errors only.
+mf() {
+  local auth=()
+  [[ -n "${MANIFOLD_CAT_TOKEN_PATH:-}" ]] && auth=(-cat-token-path "$MANIFOLD_CAT_TOKEN_PATH")
+  manifold "${auth[@]}" --prod-use-cython-client "$@" 2> >(grep -vE '^[IW][0-9]{4} |WARNING|^\s*$' >&2)
+}
+
+# Rerun over an existing directory, putr reports 409 for each subdirectory, carries
+# on (files are skipped by --ignoreExisting) and exits non-zero; only other
+# errors count.
+mf_putr() {
+  local out
+  out=$(mf putr --ttl "$TTL" --ignoreExisting -j 8 --threads 4 "$@" 2>&1) && return 0
+  if grep -E 'httpCode=|ERROR' <<<"$out" | grep -qv 'httpCode=409,'; then printf '%s\n' "$out" >&2; return 1; fi
+}
+
+current_commit() {
+  local lib
+  lib=$(readlink -f "$MBC/ext/lib") || die "no $MBC/ext/lib; run presto-build-cache-setup"
+  [[ "$lib" == */lib-* ]] || die "$MBC/ext/lib does not point at a lib-<commit> directory"
+  echo "${lib##*/lib-}"
+}
+
+bytes() { du -sb "$@" | awk '{ s += $1 } END { print s + 0 }'; }
+rate() { awk -v b="$1" -v s="$2" 'BEGIN { if (s < 1) s = 1; printf "%.1f GB in %ds, %.0f MB/s", b / 1e9, s, b / 1e6 / s }'; }
+
+# upload_entry <cache> <remote> <entry dir relative to cache, without /local>
+upload_entry() {
+  local cache=$1 remote=$2 rel=$3 src="$1/$3/local" tmp
+  tmp=$(mktemp -d "$cache/.upload.XXXXXX")
+  trap 'rm -rf "$tmp"' RETURN
+  cp -a --reflink=auto "$src/." "$tmp/"
+  rm -f "$tmp/buildinfo.xml"
+  mf mkdirs "$remote/${rel%/*}" >/dev/null
+  if [[ -n "$(ls -A "$tmp")" ]]; then
+    mf_putr "$tmp" "$remote/$rel"
+  else
+    mf mkdirs "$remote/$rel" >/dev/null
+  fi
+  mf put --ttl "$TTL" --ignoreExisting "$src/buildinfo.xml" "$remote/$rel/buildinfo.xml" >/dev/null
+}
+
+cmd_upload() {
+  local commit cache remote state now
+  commit=$(current_commit)
+  cache=$MBC/cache-$commit
+  remote=$BASE/cache-$commit
+  [[ -d "$cache" ]] || die "no local cache $cache"
+  mkdir -p "$STATE"
+  state=$STATE/uploaded-cache-$commit
+  touch "$state"
+  exec 9>"$state.lock"
+  flock -n 9 || { log "another upload is running"; return 0; }
+  now=$(date +%s)
+
+  # Entries are complete once buildinfo.xml exists: the extension writes it last.
+  local todo=() rel
+  while IFS= read -r rel; do todo+=("$rel"); done < <(
+    cd "$cache" && find . -mindepth 6 -maxdepth 6 -path './v*/*/*/*/local/buildinfo.xml' -printf '%h\n' |
+      sed 's|^\./||; s|/local$||' | sort |
+      awk -v now="$now" -v ttl="$TTL" 'FILENAME == ARGV[1] { if (now - $2 < ttl) done[$1] = 1; next } !($0 in done)' "$state" -)
+  if (( ${#todo[@]} == 0 )); then
+    log "nothing to upload to $remote"
+    return 0
+  fi
+  local size start
+  size=$(cd "$cache" && bytes "${todo[@]/%//local}")
+  log "uploading ${#todo[@]} entries ($(awk -v b="$size" 'BEGIN { printf "%.1f GB", b / 1e9 }')) to $remote"
+  mf mkdirs "$remote" >/dev/null
+  start=$(date +%s)
+  export -f upload_entry mf mf_putr log
+  export TTL
+  local failed=0
+  printf '%s\n' "${todo[@]}" |
+    xargs -P "$JOBS" -I{} bash -c 'if upload_entry "$1" "$2" "$3"; then echo "$3 $(date +%s)" >>"$4"; else log "failed: $3"; exit 1; fi' _ "$cache" "$remote" {} "$state" ||
+    failed=1
+  log "uploaded $(rate "$size" $(($(date +%s) - start)))"
+  return $failed
+}
+
+cmd_publish_toolchain() {
+  local commit tmp name start
+  commit=$(current_commit)
+  [[ -x "$MBC/dist/$MAVEN_DIST/bin/mvn" ]] || die "no Maven in $MBC/dist"
+  name=toolchain-$commit.tar.zst
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' RETURN
+  tar -C "$MBC" -I 'zstd -T0 -3' -cf "$tmp/$name" "dist/$MAVEN_DIST" "ext/lib-$commit"
+  echo "$name" >"$tmp/LATEST"
+  mf mkdirs "$BASE/toolchain" >/dev/null
+  start=$(date +%s)
+  mf put --ttl "$TTL" --ignoreExisting --threads 20 "$tmp/$name" "$BASE/toolchain/$name" >/dev/null
+  log "uploaded $BASE/toolchain/$name: $(rate "$(bytes "$tmp/$name")" $(($(date +%s) - start)))"
+  mf put --ttl "$TTL" --overwrite "$tmp/LATEST" "$BASE/toolchain/LATEST" >/dev/null
+}
+
+cmd_publish_seed() {
+  local repo=${1:-$HOME/.m2/repository} commit cache tmp name start excludes=() ga
+  commit=$(current_commit)
+  cache=$MBC/cache-$commit
+  [[ -d "$repo" ]] || die "no local repository $repo"
+  # What the cache restores is installed by the build itself; leave out exactly
+  # those versions (other versions of the same artifacts, such as the released
+  # presto-spi a build plugin uses, are ordinary dependencies).
+  while IFS= read -r ga; do
+    excludes+=(--exclude="./$ga")
+  done < <(cd "$cache" && find . -path './v*/*/*/*/local/buildinfo.xml' -exec awk '
+      function value(tag) { sub(".*<" tag ">", ""); sub("</" tag ">.*", ""); return $0 }
+      /<artifact>/ { a = 1 }
+      a && /<groupId>/ { g = value("groupId") }
+      a && /<artifactId>/ { id = value("artifactId") }
+      a && /<version>/ { gsub(/\./, "/", g); print g "/" id "/" value("version"); exit }' {} \; | sort -u)
+  (( ${#excludes[@]} > 0 )) || die "$cache has no entries; build first so the seed can leave Presto's modules out"
+  name=m2-seed-$(date -u +%Y%m%dT%H%M%SZ).tar.zst
+  tmp=$(mktemp -d "$BUILD_ROOT/.seed.XXXXXX")
+  trap 'rm -rf "$tmp"' RETURN
+  start=$(date +%s)
+  tar -C "$repo" "${excludes[@]}" --exclude='*.lastUpdated' --exclude='./.locks' -I 'zstd -T0 -3' -cf "$tmp/$name" .
+  log "packed $repo minus ${#excludes[@]} reactor modules in $(($(date +%s) - start))s: $(bytes "$tmp/$name") bytes"
+  echo "$name" >"$tmp/LATEST"
+  mf mkdirs "$BASE/seed" >/dev/null
+  start=$(date +%s)
+  mf put --ttl "$TTL" --ignoreExisting --threads 20 "$tmp/$name" "$BASE/seed/$name" >/dev/null
+  log "uploaded $BASE/seed/$name: $(rate "$(bytes "$tmp/$name")" $(($(date +%s) - start)))"
+  mf put --ttl "$TTL" --overwrite "$tmp/LATEST" "$BASE/seed/LATEST" >/dev/null
+}
+
+# fetch_latest <remote dir> <local dir>: downloads the file LATEST names; prints its path
+fetch_latest() {
+  local dir=$1 tmp=$2 name start
+  mf get "$dir/LATEST" "$tmp/LATEST" >/dev/null || die "cannot read $dir/LATEST"
+  name=$(<"$tmp/LATEST")
+  start=$(date +%s)
+  mf get --threads 20 "$dir/$name" "$tmp/$name" >/dev/null || die "cannot download $dir/$name"
+  log "downloaded $dir/$name: $(rate "$(bytes "$tmp/$name")" $(($(date +%s) - start)))"
+  echo "$tmp/$name"
+}
+
+cmd_fetch_toolchain() {
+  local tmp file commit
+  mkdir -p "$MBC/ext"
+  tmp=$(mktemp -d "$MBC/.fetch.XXXXXX")
+  trap 'rm -rf "$tmp"' RETURN
+  file=$(fetch_latest "$BASE/toolchain" "$tmp")
+  commit=${file##*/toolchain-}
+  commit=${commit%.tar.zst}
+  mkdir -p "$tmp/x"
+  tar -C "$tmp/x" -I zstd -xf "$file"
+  [[ -d "$MBC/dist/$MAVEN_DIST" ]] || { mkdir -p "$MBC/dist" && mv "$tmp/x/dist/$MAVEN_DIST" "$MBC/dist/"; }
+  [[ -d "$MBC/ext/lib-$commit" ]] || mv "$tmp/x/ext/lib-$commit" "$MBC/ext/"
+  ln -sfn "lib-$commit" "$MBC/ext/lib.new" && mv -T "$MBC/ext/lib.new" "$MBC/ext/lib"
+  mkdir -p "$MBC/cache-$commit"
+  log "toolchain at $commit in $MBC"
+}
+
+cmd_fetch_seed() {
+  local repo=${1:-$HOME/.m2/repository} tmp file start
+  mkdir -p "$repo"
+  tmp=$(mktemp -d "$repo/../.seed.XXXXXX")
+  trap 'rm -rf "$tmp"' RETURN
+  file=$(fetch_latest "$BASE/seed" "$tmp")
+  start=$(date +%s)
+  tar -C "$repo" -I zstd --skip-old-files -xf "$file"
+  log "unpacked the seed into $repo in $(($(date +%s) - start))s"
+}
+
+case "${1:-}" in
+  upload) shift; cmd_upload "$@" ;;
+  publish-toolchain) shift; cmd_publish_toolchain "$@" ;;
+  publish-seed) shift; cmd_publish_seed "$@" ;;
+  fetch-toolchain) shift; cmd_fetch_toolchain "$@" ;;
+  fetch-seed) shift; cmd_fetch_seed "$@" ;;
+  *) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
+esac
