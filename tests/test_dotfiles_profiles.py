@@ -469,6 +469,7 @@ class SyncProfileTest(ProfileFixture):
             "systemd/omnigent-opencode.service",
             "systemd/omnigent-watcher.service", "systemd/desktop/omnigent-watcher.service",
             "systemd/t3@.service",
+            "systemd/nvs@.service", "systemd/nvs-control.socket", "systemd/nvs-control@.service",
             "omnigent_config/omnigent-desktop-electron.desktop",
             "launchd/com.mkarrmann.omnigent-host.plist",
             "launchd/com.mkarrmann.omnigent-tls.plist",
@@ -564,7 +565,7 @@ class SyncProfileTest(ProfileFixture):
         self.assertEqual(watcher_unit.resolve(), self.dotfiles / "systemd/omnigent-watcher.service")
         self.assertNotIn("SHADOWED", result.stdout)
 
-    def test_config_scope_sync_links_config_and_stages_no_services(self):
+    def test_config_scope_sync_links_config_and_stages_only_the_editor_units(self):
         del self.env["DOTFILES_SCOPE"]
         self.env["DOTFILES_PROFILE"] = "work"
         self.env["TEST_HOST"] = "devvm60090.prn0.facebook.com"
@@ -572,8 +573,15 @@ class SyncProfileTest(ProfileFixture):
         self.assert_success(result)
         self.assertIn("scope: config", result.stdout)
         calls = self.calls()
-        self.assertFalse(any(line.startswith(("systemctl ", "launchctl ")) for line in calls), calls)
-        self.assertFalse((self.home / ".config/systemd/user").exists())
+        self.assertFalse(any(line.startswith("launchctl ") for line in calls), calls)
+        # The editor's own units (nvs) and nothing else; the socket is enabled
+        # for boot, not started.
+        systemctl = [line.split(" profile=")[0] for line in calls if line.startswith("systemctl ")]
+        self.assertEqual(systemctl, ["systemctl --user daemon-reload", "systemctl --user enable nvs-control.socket"])
+        self.assertEqual(
+            sorted(p.name for p in (self.home / ".config/systemd/user").iterdir()),
+            ["nvs-control.socket", "nvs-control@.service", "nvs@.service"],
+        )
         self.assertFalse((self.home / ".config/environment.d/omnigent.conf").exists())
         self.assertTrue((self.home / ".zshrc").is_symlink())
         self.assertTrue((self.home / ".config/nvim/init.lua").is_symlink())
@@ -582,11 +590,17 @@ class SyncProfileTest(ProfileFixture):
         self.assertEqual(settings["statusLine"]["command"], "~/.claude/statusline.sh")
         self.assertIn("WorktreeCreate", settings["hooks"])
 
-    def test_nvim_lock_is_shared_and_meta_config_is_work_only(self):
+    def test_nvim_lock_is_per_machine_and_meta_config_is_work_only(self):
         nvim = self.home / ".config/nvim"
         self.env["DOTFILES_PROFILE"] = "desktop"
+        # A link an earlier sync.sh made into dotfiles becomes a plain file that
+        # keeps the lock it pointed to; none is made where there was none.
+        (self.dotfiles / "nvim/lazy-lock.json").write_text('{"plugin": {}}\n')
+        nvim.mkdir(parents=True, exist_ok=True)
+        (nvim / "lazy-lock.json").symlink_to(self.dotfiles / "nvim/lazy-lock.json")
         self.assert_success(self.run_script(self.script))
-        self.assertEqual((nvim / "lazy-lock.json").resolve(), self.dotfiles / "nvim/lazy-lock.json")
+        self.assertFalse((nvim / "lazy-lock.json").is_symlink())
+        self.assertEqual((nvim / "lazy-lock.json").read_text(), '{"plugin": {}}\n')
         self.assertFalse((nvim / "lua/config/meta.lua").exists())
         self.assertFalse((nvim / "lua/config/local.lua").exists())
         self.env["DOTFILES_PROFILE"] = "work"
@@ -747,7 +761,14 @@ class SyncProfileTest(ProfileFixture):
         ):
             self.assertEqual((meta_dir / "meta-only-skill").resolve(), meta_skill)
             self.assertEqual((meta_dir / "vendored-skill").resolve(), vendored_skill)
+        # A checkout workspace gets the global skills too (8bce7a4); the
+        # codex and pi homes do not duplicate them.
+        self.assertEqual((self.home / "checkout1/.claude/skills/common-skill").resolve(), global_skill)
+        for meta_dir in (self.home / ".codex/skills", self.home / ".pi/agent/skills"):
             self.assertFalse((meta_dir / "common-skill").exists())
+        self.assertEqual(
+            (self.home / "checkout1/AGENTS.md").resolve(), self.dotfiles / "agent_config/meta-workspace-preferences.md"
+        )
 
         # Desktop profile: keeps global skills in ~/.agents/skills and ~/.claude/skills,
         # prunes work meta skills from ~/.codex/skills and ~/.pi/agent/skills.
