@@ -2,12 +2,15 @@
 # nvs-open: open the focused Metamate session's working copy in Neovim, on
 # whatever machine the session runs, next to the session's window.
 #
-#   nvs-open                         the session in the focused Brave window
+#   nvs-open                         the session in the focused Metamate window
 #   nvs-open --session ID            that session
 #   nvs-open --host FQDN --path P    a folder on a machine, no session needed
 #
 # Bound to alt-e in aerospace.toml. What it does:
-#   1. Finds the session: the focused window's URL in Brave carries its id.
+#   1. Finds the session: the focused window's URL carries its id. That is
+#      Metamate's installed Chrome app (a window of its own to AeroSpace, so
+#      startup-windows' Chrome slots leave it alone), or a Chrome tab; the URL
+#      comes from bin-macos/chrome-window-url.
 #   2. Asks Metamate where it runs: `agentcloudctl inspect` names the machine
 #      and folder. A session with no machine runs in Metamate's cloud, which
 #      nothing here can reach; it says so and stops.
@@ -41,8 +44,10 @@ LOG_FILE="$STATE_DIR/log"
 DYNAMIC_SLOTS="${NVS_OPEN_DYNAMIC_SLOTS:-9 A B}"
 TUNNEL_WORKSPACE="T"
 OVERFLOW_WORKSPACE="Z"
-BROWSER_APP="Brave Browser"
-BROWSER_BUNDLE="com.brave.Browser"
+METAMATE_ORIGIN="https://agentcloud.internalmeta.com/"
+CHROME_BUNDLE="com.google.Chrome"
+# Chrome's installed apps: com.google.Chrome.app.<app id>.
+CHROME_APP_BUNDLE_PREFIX="com.google.Chrome.app."
 GHOSTTY_BUNDLE="com.mitchellh.ghostty"
 TUNNEL_WAIT="${NVS_OPEN_TUNNEL_WAIT:-300}"
 # Local port blocks, one per host. Under macOS's ephemeral range (49152+).
@@ -87,10 +92,15 @@ focused_bundle="${focused_rest%%|*}"
 session_wid=""
 
 if [[ -z "$session_id" && -z "$host" ]]; then
-  [[ "$focused_bundle" == "$BROWSER_BUNDLE" ]] || die "Focus a Metamate session's window in $BROWSER_APP first."
-  url="$(osascript -e "tell application \"$BROWSER_APP\" to get URL of active tab of front window" 2>/dev/null || true)"
+  case "$focused_bundle" in
+    "$CHROME_APP_BUNDLE_PREFIX"*) kind=app ;;
+    "$CHROME_BUNDLE") kind=tab ;;
+    *) die "Focus a Metamate session's window first." ;;
+  esac
+  url="$(chrome-window-url "$focused_wid" "$METAMATE_ORIGIN" "$kind" 2>/dev/null || true)"
   # https://agentcloud.internalmeta.com/<session id>[?dock=...]
   session_id="$(printf '%s' "$url" | sed -nE 's#^https://agentcloud\.internalmeta\.com/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})([/?#].*)?$#\1#p')"
+  [[ -n "$url" ]] || die "Could not read the focused window's URL; two Metamate windows in one workspace look alike to chrome-window-url."
   [[ -n "$session_id" ]] || die "Not a Metamate session: $url"
   session_wid="$focused_wid"
 fi

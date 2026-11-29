@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bin-macos/nvs-open against a simulated desktop: stub aerospace (a window list
-# in $SIM/windows.json), osascript (Brave's URL, new Ghostty windows,
-# notifications), agentcloudctl (session locations) and nc (each host's
+# in $SIM/windows.json), chrome-window-url (the focused Metamate window's URL),
+# osascript (new Ghostty windows, notifications), agentcloudctl (session locations) and nc (each host's
 # nvs-control, up once its tunnel window exists). Asserts on the windows it
 # opens, where it puts them, and the host and slot state it keeps.
 set -uo pipefail
@@ -36,12 +36,11 @@ case "\$1" in
 esac
 EOF
 
-# osascript: the Brave URL query, a new Ghostty window (appended to the window
+# osascript: a new Ghostty window (appended to the window
 # list; a tunnel window brings its host's nvs-control up), notifications.
 cat > "$BIN/osascript" <<EOF
 #!/bin/bash
 all="\$*"
-if [[ "\$all" == *"URL of active tab"* ]]; then cat "$SIM/url"; exit 0; fi
 while [[ \$# -gt 0 && "\$1" != -- ]]; do shift; done
 shift
 if [[ "\$all" == *"display notification"* ]]; then echo "notify \$1" >> "$SIM/calls"; exit 0; fi
@@ -56,6 +55,8 @@ if [[ "\$all" == *"new surface configuration"* ]]; then
   fi
 fi
 EOF
+
+printf '#!/bin/bash\ncat "%s/url"\n' "$SIM" > "$BIN/chrome-window-url"
 
 cat > "$BIN/agentcloudctl" <<EOF
 #!/bin/bash
@@ -90,7 +91,7 @@ printf '{"attached_nodes":[],"workspace":"/tmp/agentcloud-1-workspace/x"}' > "$S
 desktop() {
   cat > "$SIM/windows.json" <<'EOF'
 [
-  {"window-id": 10, "app-bundle-id": "com.brave.Browser", "app-name": "Brave Browser", "workspace": "1", "window-title": "Metamate"},
+  {"window-id": 10, "app-bundle-id": "com.google.Chrome.app.abdabdhdamlffffgfanggnkkfkdggenn", "app-name": "Metamate 3", "workspace": "1", "window-title": ""},
   {"window-id": 11, "app-bundle-id": "com.mitchellh.ghostty", "app-name": "Ghostty", "workspace": "4", "window-title": "CCO-checkout2 — zsh"},
   {"window-id": 12, "app-bundle-id": "com.mitchellh.ghostty", "app-name": "Ghostty", "workspace": "T", "window-title": "CCO: tunnels"},
   {"window-id": 13, "app-bundle-id": "com.google.Chrome", "app-name": "Google Chrome", "workspace": "1", "window-title": "Docs"}
@@ -180,12 +181,29 @@ check "exit" "$?" "1"
 check "message" "$(calls notify)" "notify This session runs in Metamate's cloud, with no machine to open it on.;"
 check "nothing moved" "$(calls 'move|ghostty')" ""
 
-echo "6. a focused window that is not Brave is refused"
+echo "6. a focused window that is not Chrome is refused"
 desktop
-echo 13 > "$SIM/focused"
+echo 11 > "$SIM/focused"
 nvs_open
 check "exit" "$?" "1"
 check "nothing moved" "$(calls 'move|ghostty')" ""
+
+echo "6b. a Metamate tab in plain Chrome works too"
+desktop
+echo 13 > "$SIM/focused"
+echo "https://agentcloud.internalmeta.com/$S1" > "$SIM/url"
+echo "$CCO" > "$SIM/up/30999"
+echo "ok CCO-checkout2 7123 /home/mkarrmann/checkout2" > "$SIM/ensure"
+nvs_open
+check "exit" "$?" "0"
+check "its window moved to the checkout's workspace" "$(ws_of 13)" "4"
+
+echo "6c. a focused Metamate window whose URL cannot be read is refused with a reason"
+desktop
+: > "$SIM/url"
+nvs_open
+check "exit" "$?" "1"
+check "message" "$(calls notify)" "notify Could not read the focused window's URL; two Metamate windows in one workspace look alike to chrome-window-url.;"
 
 echo "7. a slot whose workspace emptied is given to the next workspace"
 desktop

@@ -1,0 +1,40 @@
+#!/usr/bin/osascript -l JavaScript
+// chrome-window-url WINDOW_ID: the URL in the Chrome window AeroSpace knows as
+// WINDOW_ID (a macOS window number), or nothing.
+//
+// Chrome's scripting ids are its own, and an installed app's window (Metamate
+// 3) is not where Chrome's window order puts it, so the window is matched by
+// its bounds: the window server reports them for a window number with no
+// Accessibility permission, and Chrome reports the same rectangle. Windows in
+// one AeroSpace accordion can share a rectangle; the URL prefix and PREFER
+// (app: an installed app's window, which Chrome names "", or tab: a browser
+// window) narrow them.
+//
+//   chrome-window-url WINDOW_ID [URL_PREFIX] [app|tab]
+ObjC.import('CoreGraphics');
+
+function run(argv) {
+  var id = parseInt(argv[0], 10);
+  var prefix = argv[1] || '';
+  var prefer = argv[2] || '';
+  var info = ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionIncludingWindow, id));
+  if (!info || info.count < 1) return '';
+  var b = info.objectAtIndex(0).objectForKey('kCGWindowBounds');
+  var want = [b.objectForKey('X').js, b.objectForKey('Y').js, b.objectForKey('Width').js, b.objectForKey('Height').js];
+
+  var chrome = Application('Google Chrome');
+  if (!chrome.running()) return '';
+  var hits = [];
+  chrome.windows().forEach(function (w) {
+    var r = w.bounds();
+    if (r.x !== want[0] || r.y !== want[1] || r.width !== want[2] || r.height !== want[3]) return;
+    var url = w.activeTab().url();
+    if (url.indexOf(prefix) !== 0) return;
+    hits.push({ url: url, app: w.name() === '' });
+  });
+  if (prefer) {
+    var preferred = hits.filter(function (h) { return h.app === (prefer === 'app'); });
+    if (preferred.length) hits = preferred;
+  }
+  return hits.length === 1 ? hits[0].url : '';
+}
