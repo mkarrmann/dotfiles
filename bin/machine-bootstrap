@@ -72,7 +72,7 @@ nvim_binary() {
 
 # Parsers before Mason: see bin/nvim-tools-ensure on concurrent installs.
 nvim_config_tools() {
-  step nvim-plugins "$DOTFILES_DIR/bin/nvim-plugins-ensure" || return 1
+  step nvim-plugins "$DOTFILES_DIR/bin/nvim-plugins-ensure" --restore || return 1
   step nvim-treesitter "$DOTFILES_DIR/bin/nvim-tools-ensure" treesitter
   local rc=$?
   step nvim-mason "$DOTFILES_DIR/bin/nvim-tools-ensure" mason || rc=1

@@ -13,14 +13,36 @@
 # `Lazy! install`, which takes each branch head); never updates installed ones.
 # Fails if any plugin is still missing afterwards, since the install itself
 # exits 0 whether or not its clones succeeded.
+#
+# --restore also checks every installed plugin out at its locked commit, for a
+# new machine: on a fresh OnDemand, lazy's first start still left two of 57
+# plugins (gitsigns.nvim, tokyonight.nvim) at their branch heads.
 set -euo pipefail
+
+restore=""
+case "${1:-}" in
+  "") ;;
+  --restore)
+    # From a copy taken before nvim starts: every install, the startup one
+    # included, rewrites the lock from what it checked out.
+    lock="${XDG_CONFIG_HOME:-$HOME/.config}/nvim/lazy-lock.json"
+    pinned="$(mktemp)"
+    trap 'rm -f "$pinned"' EXIT
+    cp "$lock" "$pinned"
+    restore="+lua local Lock = require('lazy.manage.lock')
+Lock.lock = vim.json.decode(table.concat(vim.fn.readfile('$pinned'), '\n'))
+Lock._loaded = true
+require('lazy.manage').restore({ wait = true, show = false })"
+    ;;
+  *) echo "usage: ${0##*/} [--restore]" >&2; exit 2 ;;
+esac
 
 if ! command -v nvim &>/dev/null; then
   echo "[nvim-plugins] nvim not found; skipping" >&2
   exit 0
 fi
 
-nvim --headless "+lua require('lazy.manage').install({ wait = true, show = false, lockfile = true })" "+lua
+nvim --headless "+lua require('lazy.manage').install({ wait = true, show = false, lockfile = true })" ${restore:+"$restore"} "+lua
 local missing = {}
 for name, plugin in pairs(require('lazy.core.config').plugins) do
   if not plugin._.installed then

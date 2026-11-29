@@ -3,7 +3,8 @@
 # use, in the background or not at all, so a new machine's first nvim is ready:
 #
 #   treesitter  the parsers the config's nvim-treesitter ensure_installed names
-#   mason       the tools the config's mason.nvim ensure_installed names
+#   mason       the tools the config's mason.nvim ensure_installed names, and
+#               the language servers mason-lspconfig installs for it
 #   meta-exts   meta.nvim's VSCode extensions (nuclide.cpp, nuclide.java, ...),
 #               which carry the Meta language servers. meta.nvim only syncs
 #               them in the background of an interactive session, ~1 GB, and
@@ -84,40 +85,57 @@ end, 200)
 if not refresh_ok then
   return fail("registry refresh failed")
 end
-local problems, pending, reasons = {}, {}, {}
+local problems = {}
+mr:on("package:install:failed", function(pkg, result)
+  problems[#problems + 1] = ("%s (%s)"):format(pkg.name, tostring(result))
+end)
 for _, name in ipairs(want) do
   local ok, pkg = pcall(mr.get_package, name)
   if not ok then
     problems[#problems + 1] = name .. " (not in the registry)"
-  elseif not pkg:is_installed() then
-    pending[#pending + 1] = pkg
-    -- LazyVim's config may have started it already; then just wait for it.
-    if not pkg:is_installing() then
-      pkg:install({}, function(success, result)
-        if not success then
-          reasons[name] = tostring(result)
-        end
-      end)
-    end
+  elseif not pkg:is_installed() and not pkg:is_installing() then
+    pkg:install()
   end
 end
-vim.wait(20 * 60 * 1000, function()
-  for _, pkg in ipairs(pending) do
+-- The language servers: loading lspconfig makes mason-lspconfig install the
+-- servers the config enables, as opening a file would.
+pcall(require("lazy").load, { plugins = { "nvim-lspconfig" } })
+-- HACK: mason-lspconfig skips its ensure_installed when headless
+-- (mason-lspconfig/init.lua); run that feature directly.
+pcall(function()
+  require("mason-lspconfig.features.ensure_installed")()
+end)
+local function installing()
+  for _, pkg in ipairs(mr.get_all_packages()) do
     if pkg:is_installing() then
-      return false
+      return true
     end
   end
-  return true
+  return false
+end
+-- Settled once nothing has been installing for five straight seconds, since
+-- mason-lspconfig starts its installs asynchronously.
+local idle_since = vim.uv.now()
+vim.wait(20 * 60 * 1000, function()
+  if installing() then
+    idle_since = vim.uv.now()
+  end
+  return vim.uv.now() - idle_since > 5000
 end, 500)
-for _, pkg in ipairs(pending) do
-  if not pkg:is_installed() then
-    problems[#problems + 1] = pkg.name .. (reasons[pkg.name] and (" (" .. reasons[pkg.name] .. ")") or "")
+for _, name in ipairs(want) do
+  local ok, pkg = pcall(mr.get_package, name)
+  if ok and not pkg:is_installed() and not vim.tbl_contains(problems, function(p)
+    return vim.startswith(p, name .. " ")
+  end, { predicate = true }) then
+    problems[#problems + 1] = name
   end
 end
 if #problems > 0 then
   return fail("not installed: " .. table.concat(problems, "; "))
 end
-io.stdout:write(("[mason] %d tools installed: %s\n"):format(#want, table.concat(want, " ")))
+local names = mr.get_installed_package_names()
+table.sort(names)
+io.stdout:write(("[mason] installed: %s\n"):format(table.concat(names, " ")))
 vim.cmd("qall!")
 LUA
     ;;
