@@ -462,7 +462,7 @@ class SyncProfileTest(ProfileFixture):
             "claude_config/statusline.sh", "claude_config/obsidian-vault.conf",
             "agent_config/global-development-preferences.md",
             "nori_config/config.toml", "hammerspoon.lua", "aerospace.toml",
-            "sketchybar/sketchybarrc", "orchest_plugins.json",
+            "sketchybar/sketchybarrc",
             "systemd/omnigent-host.service", "systemd/omnigent-hub-reconcile.timer",
             "systemd/desktop/omnigent-host.service",
             "systemd/desktop/app-terminals.slice",

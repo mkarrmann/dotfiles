@@ -9,9 +9,8 @@ set -euo pipefail
 # orchest_plugins.linux.json means editing the WORKSPACES table (or dropping a
 # machine-local layout override) moves both at once.
 #
-# TODO: orchest_plugins.json (macOS) still restates the same mapping by hand,
-# twice over -- the Omnigent bridge's byHostAndCwd and obsidian-notes'
-# byNvimSession are both copies of bin-macos/startup-windows' WORKSPACES table.
+# The macOS manifest (orchest_plugins.macos.json) is rendered the same way, from
+# bin-macos/workspaces, by bin-macos/orchest-plugins-render.
 #
 # The source manifest carries a sentinel where the attribution goes. If this
 # renderer is ever bypassed, the bridge's own config validation rejects the

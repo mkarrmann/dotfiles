@@ -187,7 +187,6 @@ echo "== macOS Orchest manifest renders from the table =="
 
 RENDER="$ROOT/bin-macos/orchest-plugins-render"
 SOURCE_MANIFEST="$ROOT/orchest_plugins.macos.json"
-GOLDEN="$ROOT/orchest_plugins.json"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -200,18 +199,6 @@ fi
 
 check "leaves no sentinel anywhere in the output" "0" \
   "$(grep -c '__DERIVED_FROM_WORKSPACE_TABLE__' "$dst" || true)"
-
-# The golden: until the hand-written manifest is deleted, the derived one must
-# reproduce it exactly. This is what proves the migration changes no behaviour,
-# and it keeps the two honest while both exist.
-if [[ -r "$GOLDEN" ]]; then
-  if diff -q <(jq -S . "$GOLDEN") <(jq -S . "$dst") >/dev/null; then
-    pass "derived attribution matches the hand-written manifest"
-  else
-    fail "derived attribution differs from the hand-written manifest"
-    diff <(jq -S . "$GOLDEN") <(jq -S . "$dst") | head -20 | sed 's/^/    /' >&2
-  fi
-fi
 
 # A bypassed renderer must not ship a manifest that attributes nothing.
 jq 'del(.plugins[].config.attribution)' "$SOURCE_MANIFEST" > "$TMP/no-sentinel.json"

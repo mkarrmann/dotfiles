@@ -5,9 +5,8 @@ set -euo pipefail
 # (devserver, checkout, nvs session, Omnigent origin) mapping is written down.
 #
 # This mapping used to be restated three times -- bin-macos/startup-windows'
-# WORKSPACES rows, and orchest_plugins.json's byHostAndCwd and byNvimSession
-# attribution maps -- which is the outstanding TODO in
-# bin-linux/orchest-plugins-render:12-14. The Omnigent per-window origin work
+# WORKSPACES rows, and a hand-written Orchest manifest's byHostAndCwd and
+# byNvimSession attribution maps. The Omnigent per-window origin work
 # (docs/omnigent-window-location-design.md) added two more consumers, so the
 # copies are collapsed here instead of multiplied.
 #
