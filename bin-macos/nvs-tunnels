@@ -158,7 +158,11 @@ nvs_status=""
 # first --range connection does. Nothing on a host that has not staged it.
 control_start=""
 [[ -z "$range_base" ]] || control_start="(systemctl --user start nvs-control.socket >/dev/null 2>&1 || true); "
-remote_cmd="echo ${ready_marker}; (\$HOME/bin/omnigent-hub cache-routing --force-remount --json >/dev/null 2>&1 || true) & ${t3_mint}${control_start}${nvs_status}exec sleep infinity"
+# Only a hub candidate has Omnigent storage to remount; any other host
+# (bin-macos/nvs-open's OnDemands) runs no Omnigent at all.
+omnigent_refresh=""
+[[ -z "$omnigent_local_port" ]] || omnigent_refresh="(\$HOME/bin/omnigent-hub cache-routing --force-remount --json >/dev/null 2>&1 || true) & "
+remote_cmd="echo ${ready_marker}; ${omnigent_refresh}${t3_mint}${control_start}${nvs_status}exec sleep infinity"
 T3_PAIRING_DIR="${T3_PAIRING_DIR:-$HOME/.local/state/t3-pairing}"
 saved_t3_tokens=""
 

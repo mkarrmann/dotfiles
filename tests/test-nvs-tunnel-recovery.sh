@@ -149,6 +149,24 @@ wait "$standby_pid" || fail "standby serialized run failed"
 [[ "$(sed -n '2p' "$FAKE_ENTRIES")" == standby.example.com ]] \
   || fail "standby did not enter bootstrap second"
 
+echo "3. only a hub's tunnel remounts Omnigent storage; another host's gets the range and nvs-control"
+export FAKE_MODE=ready
+: > "$FAKE_ARGS"
+run_tunnels 1 od.example.com --range 32000 --label od > "$TMP/od.out" 2>&1 \
+  || fail "a --range tunnel to a non-hub host failed"
+od_args="$(cat "$FAKE_ARGS")"
+[[ "$od_args" == *"-t 32000-32999:7000-7999 "* ]] \
+  || fail "the non-hub tunnel does not forward the nvim range alone: $od_args"
+[[ "$od_args" == *"systemctl --user start nvs-control.socket"* ]] \
+  || fail "the non-hub tunnel does not start nvs-control: $od_args"
+[[ "$od_args" != *"omnigent-hub"* ]] \
+  || fail "the non-hub tunnel runs omnigent-hub on the host: $od_args"
+: > "$FAKE_ARGS"
+run_tunnels 1 primary.example.com --range 30000 TEST-checkout1 > "$TMP/hub.out" 2>&1 \
+  || fail "a --range tunnel to the primary failed"
+grep -Fq "omnigent-hub cache-routing --force-remount" "$FAKE_ARGS" \
+  || fail "the primary's tunnel no longer refreshes Omnigent routing"
+
 extract_fn() {
   awk -v fn="$1" '
     index($0, fn "() {") == 1 { p = 1 }
