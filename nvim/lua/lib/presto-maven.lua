@@ -21,7 +21,7 @@ local COMMON = table.concat({
 
 local REPO_FLAGS = {
 	oss = COMMON .. " -Dmaven.javadoc.skip=true",
-	fb = COMMON .. " -DuseParallelDependencyResolution=false -nsu -DwithPlugins=true",
+	fb = COMMON .. " -DuseParallelDependencyResolution=false -nsu",
 }
 
 local REPO_DIRS = { oss = "presto-trunk", fb = "presto-facebook-trunk" }

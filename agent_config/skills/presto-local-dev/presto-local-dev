@@ -237,7 +237,6 @@ COORDINATOR_MAVEN_OPTS=(
     "-Dout-of-tree-build-root=$FB_BUILD_ROOT"
     "-Dout-of-tree-build=true"
     "-Dlicense.report.skip=true"
-    "-DwithPlugins=true"
     "-Dconfig=$ETC_LOCAL/config.properties"
     "-Dlog.levels-file=$ETC_LOCAL/log.properties"
     "-Devent-listener.config-files=$ETC_LOCAL/event-listener.properties"

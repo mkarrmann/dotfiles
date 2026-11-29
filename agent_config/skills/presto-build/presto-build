@@ -109,7 +109,6 @@ FB_OPTS=(
     "${COMMON_OPTS[@]}"
     -DuseParallelDependencyResolution=false
     -nsu
-    -DwithPlugins=true
     "-Dout-of-tree-build-root=${BUILD_ROOT}/presto-facebook-trunk${_CHECKOUT_SUFFIX}"
 )
 

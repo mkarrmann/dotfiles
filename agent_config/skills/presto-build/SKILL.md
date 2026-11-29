@@ -258,7 +258,7 @@ The build script uses these Maven flags (shared with `presto-deploy` via sourcin
 
 **OSS additions:** `-Dmaven.javadoc.skip=true`, `-Dout-of-tree-build-root=$BUILD_ROOT/presto-trunk`, `-pl $OSS_MODULES -am` (builds only the ~40 modules needed by FB trunk; transitive deps like `presto-matching`, `presto-hive`, `presto-function-namespace-managers` are resolved by `-am`)
 
-**FB additions:** `-DuseParallelDependencyResolution=false`, `-nsu`, `-DwithPlugins=true`, `-Dout-of-tree-build-root=$BUILD_ROOT/presto-facebook-trunk`, `-pl presto-facebook -am`
+**FB additions:** `-DuseParallelDependencyResolution=false`, `-nsu`, `-Dout-of-tree-build-root=$BUILD_ROOT/presto-facebook-trunk`, `-pl presto-facebook -am`
 
 Build output goes to `$BUILD_ROOT` (`/data/users/$USER/builds` by default).
 
