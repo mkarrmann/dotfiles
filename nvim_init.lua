@@ -8,6 +8,11 @@ if not (vim.uv or vim.loop).fs_stat(lazypath) then
 			{ out, "WarningMsg" },
 			{ "\nPress any key to exit...", "MoreMsg" },
 		}, true, {})
+		-- Headless (bin/nvim-plugins-ensure) has nobody to press a key, and
+		-- getchar() would block it forever.
+		if #vim.api.nvim_list_uis() == 0 then
+			vim.cmd([[cquit 1]])
+		end
 		vim.fn.getchar()
 		vim.cmd([[quit]])
 		return
