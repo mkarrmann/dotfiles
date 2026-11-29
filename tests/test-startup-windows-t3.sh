@@ -35,6 +35,7 @@ done
 CHROME_APP="Google Chrome"
 OMNIGENT_APP="Omnigent"
 T3_BROWSER="Brave Browser"
+METAMATE_APP_PATTERN="^Metamate"
 T3_BROWSER_PROFILE="Default"
 t3_browser_missing_warned=false
 t3_browser_installed() { :; }
@@ -323,7 +324,9 @@ aerospace move-node-to-workspace --window-id 101 6
 aerospace move-node-to-workspace --window-id 104 6
 sim_window "Finder" "" "Finder"
 aerospace move-node-to-workspace --window-id 105 6
-check "on a managed workspace, T3 Code's browser's and Chrome's windows stay; another app's is stray" "105" \
+sim_window "Say hi" "https://agentcloud.internalmeta.com/s" "Metamate 3"
+aerospace move-node-to-workspace --window-id 106 6
+check "on a managed workspace, T3 Code's browser's, Chrome's and Metamate's windows stay; another app's is stray" "105" \
   "$(stray_window_ids 6)"
 
 sim_reset
