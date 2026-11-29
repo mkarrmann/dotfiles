@@ -1,0 +1,14 @@
+# Loopback control port for on-demand nvim sessions; see bin/nvs-control.
+# The Mac's tunnel to this host forwards it with the nvim ports
+# (bin-macos/nvs-tunnels --range). Staged and enabled by sync.sh on every work
+# Linux machine, OnDemands included.
+
+[Unit]
+Description=nvs control port (on-demand headless nvim sessions)
+
+[Socket]
+ListenStream=127.0.0.1:7999
+Accept=yes
+
+[Install]
+WantedBy=sockets.target

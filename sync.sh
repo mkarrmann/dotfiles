@@ -9,7 +9,8 @@
 # tools and converges live services, run init.sh (which runs this first).
 #
 # In the config scope (bin/dotfiles-scope: throwaway work boxes such as
-# OnDemands) it stages no units or jobs at all, only config.
+# OnDemands) it stages no units or jobs beyond the editor's own (nvs), only
+# config.
 set -uo pipefail
 
 DOTFILES_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -1051,6 +1052,20 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
     retire_launchd_plist "com.mkarrmann.acp-broker"
     retire_launchd_plist "com.mkarrmann.persistence-server"
   fi
+fi
+
+# The editor's own daemons, on every work Linux machine, OnDemands in the config
+# scope included: per-workspace headless nvims (nvs@) and the control port the
+# Mac asks for new ones on (nvs-control.socket, bin/nvs-control). Enabling the
+# socket starts no nvim; bin/nvs-ensure starts each one when it is asked for.
+if [[ "$DOTFILES_PROFILE" == work && "$(uname -s)" == "Linux" ]] && command -v systemctl &>/dev/null; then
+  mkdir -p "$HOME/.config/systemd/user" "$HOME/.local/state/nvim-sessions"
+  for unit_name in nvs@.service nvs-control.socket nvs-control@.service; do
+    link_one "$DOTFILES_DIR/systemd/$unit_name" "$HOME/.config/systemd/user/$unit_name"
+  done
+  systemctl --user daemon-reload 2>/dev/null || true
+  systemctl --user enable --now nvs-control.socket &>/dev/null ||
+    echo "WARNING: failed to enable nvs-control.socket (try: systemctl --user status nvs-control.socket)" >&2
 fi
 
 # Linux-only: systemd --user units. Linger is expected to be enabled

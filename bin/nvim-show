@@ -235,7 +235,11 @@ server_live() {
 # --- nvs layer: absent on machines that do not run headless nvim servers -----
 
 port_for() {
-  printf '%s' "$1" | cksum | awk '{ print 7000 + ($1 % 1000) }'
+  if [[ -x "$script_dir/nvs-port" ]]; then
+    "$script_dir/nvs-port" "$1"
+  else
+    printf '%s' "$1" | cksum | awk '{ print 7000 + ($1 % 1000) }'
+  fi
 }
 
 sessions_file() {
@@ -246,10 +250,21 @@ sessions_file() {
 
 # Longest declared workdir that contains $1, so a nested checkout wins over an
 # enclosing one.
+# Declared sessions, then the ones bin/nvs-ensure made: "NAME WORKDIR" lines.
+session_workdirs() {
+  local list f
+  if list=$(sessions_file); then
+    cat "$list"
+  fi
+  for f in "${XDG_STATE_HOME:-$HOME/.local/state}"/nvs/*.env; do
+    [[ -f $f ]] || continue
+    printf '%s %s\n' "$(basename "$f" .env)" "$(sed -n 's/^WORKDIR=//p' "$f" | tail -n 1)"
+  done
+}
+
 session_for_path() {
-  local target="$1" list name workdir best_name="" best_len=0
+  local target="$1" name workdir best_name="" best_len=0
   [[ -n $target ]] || return 1
-  list=$(sessions_file) || return 1
   while read -r name workdir _; do
     [[ -n $name && $name != \#* && -n ${workdir:-} ]] || continue
     workdir="${workdir/#\~/$HOME}"
@@ -258,7 +273,7 @@ session_for_path() {
       best_len=${#workdir}
       best_name="$name"
     fi
-  done < "$list"
+  done < <(session_workdirs)
   [[ -n $best_name ]] || return 1
   printf '%s\n' "$best_name"
 }

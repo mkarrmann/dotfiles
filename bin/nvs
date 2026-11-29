@@ -26,7 +26,7 @@ base="${XDG_STATE_HOME:-$HOME/.local/state}/nvim-sessions"
 log="$base/$name.log"
 mkdir -p "$base"
 
-port=$(printf '%s' "$name" | cksum | awk '{ print 7000 + ($1 % 1000) }')
+port="$("$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/nvs-port" "$name")"
 unit="nvs@${name}.service"
 
 is_live() {

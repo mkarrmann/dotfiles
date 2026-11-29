@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# nvs-port SESSION: the localhost port SESSION's headless nvim listens on.
+#
+# A session nvs-ensure created has its port written down in
+# ~/.local/state/nvs/SESSION.env (PORT=), picked so that no two sessions on the
+# host collide. A session declared in ~/.config/nvs/sessions has none and keeps
+# the port derived from its name, as it always has.
+set -euo pipefail
+
+session="${1:?usage: nvs-port SESSION}"
+for env_file in "${XDG_STATE_HOME:-$HOME/.local/state}/nvs/$session.env" "$HOME/.config/nvs/$session.env"; do
+  if [[ -f "$env_file" ]]; then
+    port="$(sed -n 's/^PORT=//p' "$env_file" | tail -n 1)"
+    if [[ -n "$port" ]]; then
+      printf '%s\n' "$port"
+      exit 0
+    fi
+  fi
+done
+printf '%s' "$session" | cksum | awk '{ print 7000 + ($1 % 1000) }'

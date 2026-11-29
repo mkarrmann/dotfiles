@@ -5,9 +5,10 @@
 #
 #   full    config, tools, and the services the profile runs: systemd units,
 #           launchd jobs, the Omnigent hub/host, nvs sessions, watchers.
-#   config  config and tools only: shell, editor, agent config and skills. Never
-#           stages, enables or converges a service, so nothing registers the
-#           machine as an Omnigent execution host.
+#   config  config and tools only: shell, editor, agent config and skills. Stages
+#           no service but the editor's own (the nvs units, which start an nvim
+#           only when asked for one), so nothing registers the machine as an
+#           Omnigent execution host.
 #
 # auto picks config on a work Linux machine that is not one of the two hub
 # devservers in omnigent_config/topology.env (OnDemands and other throwaway

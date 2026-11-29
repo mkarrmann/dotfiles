@@ -30,6 +30,9 @@ After=network.target
 [Service]
 Type=simple
 EnvironmentFile=-%h/.config/nvs/%i.env
+# Sessions nvs-ensure creates on demand (WORKDIR, PORT); host-local, unlike
+# ~/.config/nvs, which dotsync copies to every machine.
+EnvironmentFile=-%S/nvs/%i.env
 ExecStart=%h/bin/nvs --launch %i
 Restart=always
 RestartSec=5

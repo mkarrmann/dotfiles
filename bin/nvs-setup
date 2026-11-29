@@ -27,7 +27,7 @@ workdir="${2:-}"
 env_dir="$HOME/.config/nvs"
 env_file="$env_dir/$session.env"
 unit="nvs@${session}.service"
-port=$(printf '%s' "$session" | cksum | awk '{ print 7000 + ($1 % 1000) }')
+port="$("$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/nvs-port" "$session")"
 
 # Sampled before `enable --now` below: a unit we start ourselves is fresh by
 # definition, and its argv may not have exec'd past the bin/nvs wrapper yet.

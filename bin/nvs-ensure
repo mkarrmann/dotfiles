@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# nvs-ensure [--prefix PREFIX] PATH: make sure a headless nvim (nvs@ session)
+# is running in the workspace that holds PATH, and print "SESSION PORT ROOT".
+#
+#   nvs-ensure --gc     stop and forget the sessions whose workspace is gone
+#
+# The workspace root is the repository holding PATH, or the directory above it
+# when that directory holds fbsource and configerator side by side
+# (~/checkout2/fbsource -> ~/checkout2). A session already open there is reused:
+# one declared in ~/.config/nvs/sessions (CCO-checkout2), or one this script
+# made before. Otherwise it makes PREFIX-<root, relative to $HOME> (CCO-wt-foo),
+# on the lowest free port in 7000-7998, recorded in ~/.local/state/nvs, which
+# unlike ~/.config/nvs dotsync does not copy to other machines.
+#
+# The Mac reaches it through the host's tunnel (bin-macos/nvs-open); nvs-control
+# is how it asks.
+set -euo pipefail
+
+script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/nvs"
+port_min=7000
+port_max=7998 # 7999 is nvs-control's
+
+die() { echo "nvs-ensure: $*" >&2; exit 1; }
+
+env_value() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n 1; }
+
+live() { nvim --server "localhost:$1" --remote-expr '1' >/dev/null 2>&1; }
+
+# Every session this host knows: "NAME WORKDIR" for the declared ones and the
+# ones made here.
+known_sessions() {
+  local list name workdir _rest f
+  if list="$("$script_dir/nvs-sessions-file" 2>/dev/null)"; then
+    while read -r name workdir _rest; do
+      [[ -n "$name" && "$name" != \#* ]] || continue
+      printf '%s %s\n' "$name" "${workdir/#\~/$HOME}"
+    done < "$list"
+  fi
+  for f in "$state_dir"/*.env; do
+    [[ -f "$f" ]] || continue
+    printf '%s %s\n' "$(basename "$f" .env)" "$(env_value "$f" WORKDIR)"
+  done
+}
+
+gc() {
+  local f name workdir
+  for f in "$state_dir"/*.env; do
+    [[ -f "$f" ]] || continue
+    workdir="$(env_value "$f" WORKDIR)"
+    [[ -n "$workdir" && ! -d "$workdir" ]] || continue
+    name="$(basename "$f" .env)"
+    systemctl --user disable --now "nvs@$name.service" >/dev/null 2>&1 || true
+    rm -f "$f"
+    echo "nvs-ensure: removed $name ($workdir is gone)" >&2
+  done
+}
+
+workspace_root() {
+  local dir="$1" repo parent n=0 sibling
+  repo="$(cd "$dir" && timeout 20 sl root 2>/dev/null)" ||
+    repo="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" ||
+    repo="$dir"
+  parent="$(dirname "$repo")"
+  for sibling in fbsource configerator; do
+    [[ -d "$parent/$sibling" ]] && n=$((n + 1))
+  done
+  if (( n == 2 )) && [[ "$parent" != / && "$parent" != "$HOME" ]]; then
+    printf '%s\n' "$parent"
+  else
+    printf '%s\n' "$repo"
+  fi
+}
+
+free_port() {
+  local used port name _workdir
+  used=" $(ss -Hltn 2>/dev/null | awk '{ n = split($4, a, ":"); print a[n] }' | tr '\n' ' ') "
+  while read -r name _workdir; do
+    used+=" $("$script_dir/nvs-port" "$name") "
+  done < <(known_sessions)
+  for ((port = port_min; port <= port_max; port++)); do
+    [[ "$used" == *" $port "* ]] || { printf '%s\n' "$port"; return 0; }
+  done
+  return 1
+}
+
+start_session() {
+  local name="$1" port="$2"
+  mkdir -p "$HOME/.local/state/nvim-sessions"
+  systemctl --user enable --now "nvs@$name.service" >/dev/null 2>&1 ||
+    die "could not start nvs@$name.service (systemctl --user status nvs@$name)"
+  for _ in $(seq 1 100); do
+    live "$port" && return 0
+    sleep 0.1
+  done
+  die "nvs@$name did not answer on port $port within 10s (journalctl --user -u nvs@$name)"
+}
+
+prefix="$(hostname -s)"
+target=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --gc) mkdir -p "$state_dir"; gc; exit 0 ;;
+    --prefix) prefix="${2:?--prefix needs a value}"; shift 2 ;;
+    -*) die "unknown flag: $1" ;;
+    *) [[ -z "$target" ]] || die "extra argument: $1"; target="$1"; shift ;;
+  esac
+done
+[[ -n "$target" ]] || die "usage: nvs-ensure [--prefix PREFIX] PATH | --gc"
+[[ "$prefix" =~ ^[A-Za-z0-9._-]+$ ]] || die "bad prefix: $prefix"
+
+target="${target/#\~/$HOME}"
+[[ -e "$target" ]] || die "no such path: $target"
+[[ -d "$target" ]] || target="$(dirname "$target")"
+target="$(cd "$target" && pwd -P)"
+[[ -O "$target" ]] || die "$target is not yours"
+
+mkdir -p "$state_dir"
+exec 9>"$state_dir/.lock"
+flock -w 30 9 || die "another nvs-ensure holds $state_dir/.lock"
+
+gc
+root="$(workspace_root "$target")"
+
+while read -r name workdir; do
+  [[ -n "$workdir" ]] || continue
+  [[ "$(cd "$workdir" 2>/dev/null && pwd -P)" == "$root" ]] || continue
+  port="$("$script_dir/nvs-port" "$name")"
+  live "$port" || start_session "$name" "$port"
+  printf '%s %s %s\n' "$name" "$port" "$root"
+  exit 0
+done < <(known_sessions)
+
+label="${root#"$HOME"/}"
+label="${label#/}"
+label="$(printf '%s' "$label" | tr -c 'A-Za-z0-9._-' '-')"
+name="$prefix-$label"
+[[ ! -e "$state_dir/$name.env" ]] || name="$name-$(printf '%s' "$root" | cksum | awk '{ print $1 % 10000 }')"
+port="$(free_port)" || die "no free port in $port_min-$port_max"
+printf 'WORKDIR=%s\nPORT=%s\n' "$root" "$port" > "$state_dir/$name.env"
+start_session "$name" "$port"
+printf '%s %s %s\n' "$name" "$port" "$root"

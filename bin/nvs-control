@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# One request per connection on nvs-control.socket (127.0.0.1:7999), which the
+# Mac reaches through the host's tunnel (bin-macos/nvs-tunnels --range): it is
+# how bin-macos/nvs-open asks a host for an nvim in a workspace without a shell
+# there. Requests and replies are one line each:
+#
+#   ping                  -> ok HOSTNAME
+#   ensure PREFIX PATH    -> ok SESSION PORT ROOT      (bin/nvs-ensure)
+#   anything that fails   -> err MESSAGE
+#
+# Anyone on the host can connect, as anyone can to the nvim servers themselves;
+# it starts nothing but an nvim, in a directory of yours.
+set -uo pipefail
+
+script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# A socket-activated unit gets the manager's PATH, not a login shell's.
+PATH="$HOME/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+
+IFS= read -r -t 10 line || { echo "err no request"; exit 0; }
+line="${line%$'\r'}"
+read -r verb prefix path <<< "$line"
+case "$verb" in
+  ping) echo "ok $(hostname -f)" ;;
+  ensure)
+    if out="$("$script_dir/nvs-ensure" --prefix "$prefix" "$path" 2>&1)"; then
+      echo "ok $(tail -n 1 <<< "$out")"
+    else
+      echo "err $(tail -n 1 <<< "$out")"
+    fi
+    ;;
+  *) echo "err unknown request: $verb" ;;
+esac

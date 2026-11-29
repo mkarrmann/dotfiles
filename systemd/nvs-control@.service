@@ -1,0 +1,10 @@
+# One connection to nvs-control.socket; see bin/nvs-control.
+
+[Unit]
+Description=nvs control request
+
+[Service]
+ExecStart=%h/bin/nvs-control
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
