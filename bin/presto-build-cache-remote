@@ -24,7 +24,7 @@
 # The extension commit names the cache, as it does locally: entries written by one
 # extension build can lack what another restores.
 #
-# Everything is written with a TTL (PRESTO_BUILD_CACHE_TTL seconds, default 7
+# Everything is written with a TTL (PRESTO_BUILD_CACHE_TTL seconds, default 30
 # days). Uploads are idempotent: entry paths are content addressed, puts use
 # --ignoreExisting, and a state file remembers what was uploaded and when; an
 # entry is uploaded again once its TTL has passed.
@@ -33,7 +33,7 @@
 #   BUILD_ROOT                       default /data/users/$USER/builds
 #   PRESTO_BUILD_CACHE_DIR           default $BUILD_ROOT/maven-build-cache
 #   PRESTO_BUILD_CACHE_REMOTE_BASE   default presto_query_info_test/tree/$USER/maven-build-cache
-#   PRESTO_BUILD_CACHE_TTL           default 604800
+#   PRESTO_BUILD_CACHE_TTL           default 2592000 (30 days)
 #   PRESTO_BUILD_CACHE_JOBS          parallel entry uploads, default 8
 #   MANIFOLD_CAT_TOKEN_PATH          passed as -cat-token-path when set (boxes without a user cert)
 set -euo pipefail
@@ -41,7 +41,7 @@ set -euo pipefail
 BUILD_ROOT=${BUILD_ROOT:-/data/users/$USER/builds}
 MBC=${PRESTO_BUILD_CACHE_DIR:-$BUILD_ROOT/maven-build-cache}
 BASE=${PRESTO_BUILD_CACHE_REMOTE_BASE:-presto_query_info_test/tree/$USER/maven-build-cache}
-TTL=${PRESTO_BUILD_CACHE_TTL:-604800}
+TTL=${PRESTO_BUILD_CACHE_TTL:-2592000}
 JOBS=${PRESTO_BUILD_CACHE_JOBS:-8}
 STATE=${XDG_STATE_HOME:-$HOME/.local/state}/presto-build-cache
 MAVEN_DIST=apache-maven-3.9.12
