@@ -110,7 +110,7 @@ EOF
 
 nvs_open() {
   env -i HOME="$SANDBOX/home" PATH="$BIN:/usr/bin:/bin" NVS_OPEN_STATE_DIR="$STATE" \
-    NVS_OPEN_NO_LOG=1 NVS_OPEN_TUNNEL_WAIT=4 "$REPO/bin-macos/nvs-open" "$@" >"$SIM/out" 2>&1
+    NVS_OPEN_NO_LOG=1 NVS_OPEN_NO_DIALOG=1 NVS_OPEN_TUNNEL_WAIT=4 "$REPO/bin-macos/nvs-open" "$@" >"$SIM/out" 2>&1
 }
 
 fails=0
@@ -214,7 +214,7 @@ desktop
 echo "https://agentcloud.internalmeta.com/$S3" > "$SIM/url"
 nvs_open
 check "exit" "$?" "1"
-check "message" "$(calls notify)" "notify This session runs in Metamate's cloud, with no machine to open it on.;"
+check "message" "$(calls notify)" "notify This session runs in Metamate's cloud, which has no machine to open in Neovim. Sessions on a devserver or an OnDemand open with alt-e.;"
 check "nothing moved" "$(calls 'move|ghostty')" ""
 
 echo "6. a focused window that is not Chrome is refused"

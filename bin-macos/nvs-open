@@ -70,7 +70,16 @@ notify() {
     -- "$1" >/dev/null 2>&1 || true
 }
 
-die() { notify "$1"; exit 1; }
+# Errors need to be seen, and notifications from osascript are not shown on
+# this Mac: a dialog AeroSpace floats, gone after a few seconds.
+die() {
+  echo "$1"
+  [[ -n "${NVS_OPEN_NO_DIALOG:-}" ]] || osascript -e 'on run argv' \
+    -e 'display dialog (item 1 of argv) with title "alt-e" buttons {"OK"} default button 1 giving up after 8' \
+    -e 'end run' -- "$1" >/dev/null 2>&1 || true
+  notify "$1"
+  exit 1
+}
 
 re_escape() { printf '%s' "$1" | sed 's/[][\\.*^$+?(){}|]/\\&/g'; }
 
@@ -104,10 +113,11 @@ if [[ -z "$session_id" && -z "$host" ]]; then
     *) die "Focus a Metamate session's window first." ;;
   esac
   url="$(chrome-window-url "$focused_wid" "$METAMATE_ORIGIN" "$kind" 2>/dev/null || true)"
+  echo "focused window $focused_wid ($kind): ${url:-no URL}"
   # https://agentcloud.internalmeta.com/<session id>[?dock=...]
   session_id="$(printf '%s' "$url" | sed -nE 's#^https://agentcloud\.internalmeta\.com/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})([/?#].*)?$#\1#p')"
   [[ -n "$url" ]] || die "Could not read the focused window's URL; two Metamate windows in one workspace look alike to chrome-window-url."
-  [[ -n "$session_id" ]] || die "Not a Metamate session: $url"
+  [[ -n "$session_id" ]] || die "Open a session in this Metamate window first (it shows $url)."
   session_wid="$focused_wid"
 fi
 
@@ -118,7 +128,7 @@ if [[ -n "$session_id" ]]; then
   host="$(jq -r '(.attached_nodes // [])[0] // empty' <<< "$inspect")"
   path="$(jq -r '.workspace // empty' <<< "$inspect")"
   session_title="$(jq -r '.title // empty' <<< "$inspect")"
-  [[ -n "$host" ]] || die "This session runs in Metamate's cloud, with no machine to open it on."
+  [[ -n "$host" ]] || die "This session runs in Metamate's cloud, which has no machine to open in Neovim. Sessions on a devserver or an OnDemand open with alt-e."
   [[ "$path" == /* ]] || die "Session $session_id on $host has no folder ($path)."
 fi
 [[ -n "$host" && -n "$path" ]] || die "usage: nvs-open [--session ID | --host FQDN --path PATH]"
