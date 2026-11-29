@@ -102,7 +102,7 @@ Never modify or terminate a process that the agent did not start during the curr
 
 ### New working copies and build environments
 
-Work in the working copy the session started in. Creating a new working copy or build environment — a worktree, a fresh clone, a new container or VM, or a separate build cache, daemon, or output directory — requires my explicit approval first. "Isolation" is not a reason on its own. If you think one is warranted, for example because parallel agents would clobber each other or the task needs a different revision, stop and propose it: why, what it costs, and how you will clean it up. Then wait. Approval covers that one environment, and you remove it when the task is done.
+Work in the working copy the session started in. Creating a new working copy or build environment — a worktree, a fresh clone, a new container or VM, or a separate build cache, daemon, or output directory — requires my explicit approval first. "Isolation" is not a reason on its own. If you think one is warranted, for example because parallel agents would clobber each other or the task needs a different revision, stop and propose it: why, what it costs, and how you will clean it up. Then wait. Approval covers that one environment, and you remove it when the task is done. Workspace instructions may name a cheap, already-provisioned way to create one without asking (for Meta checkouts, `wt add`); follow those, and still remove it when done.
 
 ## Do's
 

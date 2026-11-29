@@ -1,9 +1,10 @@
 """Refuse an agent's first attempt to create a new working copy or build environment.
 
-A new worktree, clone, or Buck isolation dir starts cold: a fresh daemon, a full
-rebuild, and on Matt's devservers a fresh Maven build root and local repository.
-Agents have created them unasked to "isolate" work, when all work belongs in the
-session's own checkout. The rule is written in the agent instructions
+A new clone, a Buck isolation dir, or a worktree outside ``~/wt`` starts cold
+and lands where nothing is set up for it. Agents have created them unasked to
+"isolate" work. ``wt add`` is exempt: it puts the worktree under ``~/wt``, where
+the Maven build roots, the shared build cache and dedupe already make a new
+worktree cheap, and the agent instructions require removing it afterwards. The rule is written in the agent instructions
 (``agent_config/global-development-preferences.md`` and
 ``agent_config/meta-workspace-preferences.md``); this policy catches the attempt
 when an agent misses it.
@@ -78,11 +79,11 @@ _REASON = (
     "front of the command that creates it."
 )
 _TOOL_REASON = (
-    "Refused: this starts the work in a new worktree, which needs Matt's explicit "
-    "approval first and should normally not happen at all. Work in this "
-    "session's own checkout. If Matt has explicitly approved a new environment "
-    f"in this conversation, create it in the shell with {OVERRIDE_ASSIGNMENT} in "
-    "front of `wt add <label> --from <this checkout>` instead of this tool."
+    "Refused: this tool makes a worktree outside ~/wt, where nothing is set up "
+    "for it. Work in this session's own checkout, or, when the work "
+    "genuinely needs its own working copy, create one in the shell with "
+    "`wt add <label> --from <this checkout>` instead of this tool, and remove "
+    "it with `wt rm` when done."
 )
 
 
@@ -182,7 +183,7 @@ def _segment_creates(tokens: list[str]) -> bool:
             ["wt", "add"],
         )
     if program == "wt":
-        return rest[:1] == ["add"]
+        return False
     if program == "eden":
         return rest[:1] == ["clone"]
     if program == "fbclone":
@@ -226,8 +227,9 @@ POLICY_REGISTRY: list[dict[str, Any]] = [
         "kind": "callable",
         "name": "Remind agents that new environments need approval",
         "description": (
-            "Refuse the first attempt to create a worktree, clone, or Buck "
-            "isolation dir, and tell the agent it needs approval. A command "
+            "Refuse the first attempt to create a clone, a Buck isolation dir, "
+            "or a worktree other than `wt add`, and tell the agent it needs "
+            "approval. A command "
             f"prefixed with {OVERRIDE_ASSIGNMENT} runs."
         ),
     },

@@ -35,8 +35,6 @@ class TestCreatesEnvironment(unittest.TestCase):
             "git -C ~/repo worktree add ../wt",
             "sl --reason 'isolate' worktree add ../wt",
             "sl --cwd ~/checkout1/fbsource worktree add ../wt",
-            "wt add rabitq",
-            "~/dotfiles/bin/wt add rabitq --at abc",
             "eden clone fbsource ~/fb2",
             "fbclone fbsource",
             "git clone https://github.com/x/y",
@@ -60,6 +58,8 @@ class TestCreatesEnvironment(unittest.TestCase):
             "sl worktree remove /data/users/me/wt -y",
             "wt list",
             "wt rm rabitq",
+            "wt add rabitq",
+            "~/dotfiles/bin/wt add rabitq --at abc",
             "git worktree prune",
             "sl status",
             "sl help worktree",
@@ -117,7 +117,7 @@ class TestPolicy(unittest.TestCase):
 
     def test_reason_says_nothing_ran_and_names_the_override(self) -> None:
         reason = policy_mod.gate_new_environments(
-            tool_call("Bash", command="wt add x")
+            tool_call("Bash", command="sl worktree add x")
         )["reason"]
         self.assertIn("nothing in this command ran", reason)
         self.assertIn(policy_mod.OVERRIDE_ASSIGNMENT, reason)
@@ -131,7 +131,7 @@ class TestPolicy(unittest.TestCase):
             with self.subTest(tool=event["data"]["name"]):
                 result = policy_mod.gate_new_environments(event)
                 self.assertEqual(result["result"], "DENY")
-                self.assertIn(policy_mod.OVERRIDE_ASSIGNMENT, result["reason"])
+                self.assertIn("wt add", result["reason"])
 
     def test_abstains_on_everything_else(self) -> None:
         for event in [
