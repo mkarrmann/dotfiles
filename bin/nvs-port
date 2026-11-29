@@ -8,13 +8,12 @@
 set -euo pipefail
 
 session="${1:?usage: nvs-port SESSION}"
-for env_file in "${XDG_STATE_HOME:-$HOME/.local/state}/nvs/$session.env" "$HOME/.config/nvs/$session.env"; do
-  if [[ -f "$env_file" ]]; then
-    port="$(sed -n 's/^PORT=//p' "$env_file" | tail -n 1)"
-    if [[ -n "$port" ]]; then
-      printf '%s\n' "$port"
-      exit 0
-    fi
+env_file="${XDG_STATE_HOME:-$HOME/.local/state}/nvs/$session.env"
+if [[ -f "$env_file" ]]; then
+  port="$(sed -n 's/^PORT=//p' "$env_file" | tail -n 1)"
+  if [[ -n "$port" ]]; then
+    printf '%s\n' "$port"
+    exit 0
   fi
-done
+fi
 printf '%s' "$session" | cksum | awk '{ print 7000 + ($1 % 1000) }'

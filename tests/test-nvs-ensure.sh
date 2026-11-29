@@ -4,6 +4,11 @@
 # choice, cleanup of sessions whose workspace is gone, and refusals.
 set -uo pipefail
 
+if ! command -v flock >/dev/null; then
+  echo "nvs-ensure tests skipped: no flock (bin/nvs-ensure is Linux-only)"
+  exit 0
+fi
+
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SANDBOX="$(mktemp -d)"
 trap 'rm -rf "$SANDBOX"' EXIT

@@ -51,7 +51,9 @@ if [[ "\$all" == *"new surface configuration"* ]]; then
   id=\$(( \$("$JQ" '[.[]["window-id"]] | max' "$SIM/windows.json") + 1 ))
   "$JQ" --argjson id "\$id" --arg t "\$title" '. + [{"window-id": \$id, "app-bundle-id": "com.mitchellh.ghostty", "app-name": "Ghostty", "workspace": "1", "window-title": \$t}]' \
     "$SIM/windows.json" > "$SIM/windows.tmp" && mv "$SIM/windows.tmp" "$SIM/windows.json"
-  if [[ "\$cmd" =~ --range\ ([0-9]+) ]]; then touch "$SIM/up/\$(( BASH_REMATCH[1] + 999 ))"; fi
+  if [[ "\$cmd" =~ ^nvs-tunnels\ ([^ ]+)\ --range\ ([0-9]+) ]]; then
+    echo "\${BASH_REMATCH[1]}" > "$SIM/up/\$(( BASH_REMATCH[2] + 999 ))"
+  fi
 fi
 EOF
 
@@ -60,18 +62,20 @@ cat > "$BIN/agentcloudctl" <<EOF
 cat "$SIM/inspect/\$3.json" 2>/dev/null
 EOF
 
-# nc -w N 127.0.0.1 PORT: a host's nvs-control, when its tunnel is up.
+# nc -w N 127.0.0.1 PORT: the nvs-control of the host whose tunnel holds PORT.
 cat > "$BIN/nc" <<EOF
 #!/bin/bash
 port="\${@: -1}"
 [[ -e "$SIM/up/\$port" ]] || exit 1
 read -r verb _rest
 case "\$verb" in
-  ping) echo "ok host" ;;
+  ping) echo "ok \$(cat "$SIM/up/\$port")" ;;
   ensure) cat "$SIM/ensure" ;;
 esac
 EOF
 printf '#!/bin/bash\necho "arrange $*" >> "%s/calls"\n' "$SIM" > "$BIN/arrange-workspaces"
+# pgrep -f PATTERN: against the running commands listed in $SIM/procs.
+printf '#!/bin/bash\ngrep -Eq -- "$2" "%s/procs"\n' "$SIM" > "$BIN/pgrep"
 chmod +x "$BIN"/*
 
 CCO=devvm20365.cco0.facebook.com
@@ -94,6 +98,7 @@ desktop() {
 EOF
   echo 10 > "$SIM/focused"
   : > "$SIM/calls"
+  : > "$SIM/procs"
 }
 
 nvs_open() {
@@ -118,7 +123,7 @@ ws_of() { "$JQ" -r --argjson id "$1" '.[] | select(.["window-id"] == $id) | .wor
 
 echo "1. a session in a hub checkout: its own workspace and its open nvim"
 desktop
-touch "$SIM/up/30999"
+echo "$CCO" > "$SIM/up/30999"
 echo "https://agentcloud.internalmeta.com/$S1?dock=files" > "$SIM/url"
 echo "ok CCO-checkout2 7123 /home/mkarrmann/checkout2" > "$SIM/ensure"
 nvs_open
@@ -149,14 +154,23 @@ check "exit" "$?" "0"
 check "no new window" "$(calls ghostty)" ""
 check "session window back in slot 9" "$(ws_of 10)" "9"
 
-echo "4. a hub whose tunnel window has no --range gets a range-only connection"
+echo "4. a hub tunnel window from before --range is refused, not doubled"
 desktop
 rm -f "$SIM/up/30999"
+echo "bash /Users/me/bin/nvs-tunnels $CCO --t3-pairing CCO-checkout1:~/checkout1" > "$SIM/procs"
 echo "https://agentcloud.internalmeta.com/$S1" > "$SIM/url"
-echo "ok CCO-checkout2 7123 /home/mkarrmann/checkout2" > "$SIM/ensure"
 nvs_open
-check "exit" "$?" "0"
-check "windows opened" "$(calls ghostty)" "ghostty CCO: nvim range | nvs-tunnels $CCO --range 30000 --range-only --label CCO;"
+check "exit" "$?" "1"
+check "message" "$(calls notify)" "notify The CCO tunnel window on T predates --range; close it and rerun startup-windows, then alt-e again.;"
+check "no new window" "$(calls ghostty)" ""
+
+echo "4b. a hub tunnel window with --range that is reconnecting is waited for"
+desktop
+echo "bash /Users/me/bin/nvs-tunnels $CCO --t3-pairing --range 30000 CCO-checkout1:~/checkout1" > "$SIM/procs"
+nvs_open
+check "exit" "$?" "1"
+check "no new window" "$(calls ghostty)" ""
+check "waited" "$(calls notify)" "notify Connecting to $CCO: approve Duo if asked.;notify No tunnel to $CCO after 4s (see its window on workspace T).;"
 
 echo "5. a session in Metamate's cloud is refused with a reason"
 desktop
@@ -184,6 +198,15 @@ echo "ok devvm9392-wt-x 7004 /home/mkarrmann/wt/x" > "$SIM/ensure"
 nvs_open
 check "exit" "$?" "0"
 check "took slot A" "$(sort "$STATE/slots" | tr '\n' ';')" "9 hostx a;A $OD devvm9392-wt-x;B hostx c;"
+
+echo "8. another machine answering on the host's block is refused"
+desktop
+echo "devvm36111.ftw0.facebook.com" > "$SIM/up/30999"
+echo "https://agentcloud.internalmeta.com/$S1" > "$SIM/url"
+nvs_open
+check "exit" "$?" "1"
+check "message" "$(calls notify)" "notify Local ports 30000-30999 reach devvm36111.ftw0.facebook.com, not $CCO; the hub blocks in nvs-open and startup-windows disagree.;"
+check "nothing moved" "$(calls 'move|ghostty')" ""
 
 if (( fails )); then
   echo "nvs-open tests: $fails failure(s)"

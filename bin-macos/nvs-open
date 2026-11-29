@@ -15,8 +15,10 @@
 #      of 1000 local ports, BASE..BASE+999, forwarded to its 7000-7999 (the
 #      nvim servers, and nvs-control on 7999), by a tunnel window on
 #      workspace T (bin-macos/nvs-tunnels --range). A machine with no tunnel
-#      yet costs one Duo approval; a hub devserver whose tunnel predates
-#      --range gets a second, range-only connection.
+#      yet costs one Duo approval. A hub devserver's tunnel is startup-windows'
+#      own; one started before its row had --range has to be restarted, since
+#      a second connection would fight it for the block. Whoever answers on
+#      the block must be the session's machine.
 #   4. Asks the host's nvs-control for an nvim in the workspace that holds the
 #      folder (bin/nvs-ensure there), reusing one already open.
 #   5. Opens a Ghostty window on it (bin-macos/nvs --port), or finds the one
@@ -145,6 +147,22 @@ control() {
   printf '%s\n' "$1" | nc -w "${2:-5}" 127.0.0.1 "$control_port" 2>/dev/null | head -n 1
 }
 
+re_escape() { printf '%s' "$1" | sed 's/[][\\.*^$+?(){}|]/\\&/g'; }
+
+# Whether $host's nvs-control answers on its block. Another machine answering
+# there (the hubs' blocks are named twice: here by role, in startup-windows'
+# rows by hostname) is an error, not a tunnel still coming up.
+tunnel_up() {
+  local reply answered
+  reply="$(control ping)"
+  [[ "$reply" == ok\ * ]] || return 1
+  answered="${reply#ok }"
+  [[ "${answered%%.*}" == "${host%%.*}" ]] ||
+    die "Local ports $base-$control_port reach $answered, not $host; the hub blocks in nvs-open and startup-windows disagree."
+}
+
+is_hub() { [[ "$host" == "$primary_fqdn" || "$host" == "$standby_fqdn" ]]; }
+
 ghostty_window_with_title() {
   aerospace list-windows --all --json --format '%{window-id}%{app-bundle-id}%{window-title}' 2>/dev/null \
     | jq -r --arg b "$GHOSTTY_BUNDLE" --arg re "$1" \
@@ -187,33 +205,29 @@ new_ghostty_window() {
   return 1
 }
 
-if [[ "$(control ping)" != ok* ]]; then
-  range_wid="$(ghostty_window_with_title "^$prefix: nvim range$")"
-  tunnel_wid="$(ghostty_window_with_title "^$prefix: tunnels$")"
-  if [[ -n "$range_wid" || ( -n "$tunnel_wid" && "$host" != "$primary_fqdn" && "$host" != "$standby_fqdn" ) ]]; then
-    echo "a tunnel window for $host is already connecting"
-  elif [[ -n "$tunnel_wid" ]]; then
-    # A hub's own tunnel window, from before its startup-windows row had
-    # --range: a second connection carries the range alone.
-    wid="$(new_ghostty_window "$prefix: nvim range" "nvs-tunnels $host --range $base --range-only --label $prefix")" ||
-      die "Could not open a tunnel window for $host"
-    aerospace move-node-to-workspace --window-id "$wid" "$TUNNEL_WORKSPACE" || true
-  else
+if ! tunnel_up; then
+  tunnel_wid="$(ghostty_window_with_title "^$(re_escape "$prefix"): tunnels$")"
+  if [[ -z "$tunnel_wid" ]]; then
     wid="$(new_ghostty_window "$prefix: tunnels" "nvs-tunnels $host --range $base --label $prefix")" ||
       die "Could not open a tunnel window for $host"
     aerospace move-node-to-workspace --window-id "$wid" "$TUNNEL_WORKSPACE" || true
+  elif is_hub && ! pgrep -f "nvs-tunnels $(re_escape "$host") .*--range $base( |$)" >/dev/null 2>&1; then
+    die "The $prefix tunnel window on $TUNNEL_WORKSPACE predates --range; close it and rerun startup-windows, then alt-e again."
+  else
+    echo "a tunnel window for $host is already connecting"
   fi
   notify "Connecting to $host: approve Duo if asked."
   for ((waited = 0; waited < TUNNEL_WAIT; waited += 2)); do
-    [[ "$(control ping)" == ok* ]] && break
+    tunnel_up && break
     sleep 2
   done
-  [[ "$(control ping)" == ok* ]] || die "No tunnel to $host after ${TUNNEL_WAIT}s (see its window on workspace $TUNNEL_WORKSPACE)."
+  tunnel_up || die "No tunnel to $host after ${TUNNEL_WAIT}s (see its window on workspace $TUNNEL_WORKSPACE)."
 fi
 
 # ── 4. An nvim in the workspace ───────────────────────────────────────
 
-reply="$(control "ensure $prefix $path" 60)"
+# nvs-ensure can wait 30s for its lock, 20s on sl root and 10s for the nvim.
+reply="$(control "ensure $prefix $path" 90)"
 [[ "$reply" == ok\ * ]] || die "$host: ${reply:-no answer from nvs-control}"
 read -r _ok session port root <<< "$reply"
 local_port=$((base + port - 7000))
@@ -221,7 +235,7 @@ echo "nvim: $session on $host:$port (localhost:$local_port), root $root"
 
 # ── 5. Its window, in its slot ────────────────────────────────────────
 
-nvim_wid="$(ghostty_window_with_title "^$session( |$)")"
+nvim_wid="$(ghostty_window_with_title "^$(re_escape "$session")( |$)")"
 if [[ -z "$nvim_wid" ]]; then
   nvim_wid="$(new_ghostty_window "$session" "nvs --port $local_port $session")" ||
     die "Could not open a Ghostty window for $session"

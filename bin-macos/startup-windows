@@ -274,8 +274,8 @@ done
 WORKSPACES=("${enabled_workspaces[@]}")
 
 SWEEP_WORKSPACE="Z"
-# bin-macos/nvs-open's tunnel windows: "HOST: tunnels", "CCO: nvim range".
-TUNNEL_WINDOW_PATTERN=": (tunnels|nvim range)$"
+# bin-macos/nvs-open's tunnel windows for other machines: "HOST: tunnels".
+TUNNEL_WINDOW_PATTERN=": tunnels$"
 
 CHROME_APP="Google Chrome"
 CHROME_INVALID_TITLE_PATTERN="^Who.s using Chrome\\?$"
