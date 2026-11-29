@@ -30,6 +30,24 @@ the ones Metamate reserves) and `full` everywhere else. Override it like the
 profile, with `DOTFILES_SCOPE` or `~/.config/dotfiles/scope`, but note that
 `~/.config` is dotsynced, so that file reaches every machine.
 
+### New machines set themselves up
+
+dotsync restores `~` on a new devserver or OnDemand, but not `~/dotfiles`, so
+every link into it dangles. `~/.zshenv` is therefore a regular file, a copy of
+`zshenv.stub` that `sync.sh` installs (and dotsync then carries everywhere).
+Where `~/dotfiles` exists it just sources `~/dotfiles/.zshenv`. Where it does
+not, the first zsh to start (on a Metamate OnDemand, the node daemon's login
+environment capture) clones dotfiles and starts `bin/machine-bootstrap`, fully
+detached, and returns at once. That runs `sync.sh` (config scope there, see
+above), then in parallel: Neovim (devfeature `neovim` and `tree_sitter_cli`,
+plugins at the commits in the tracked `nvim/lazy-lock.json`, treesitter parsers,
+Mason tools, meta.nvim's language-server extensions; `bin/nvim-plugins-ensure`,
+`bin/nvim-tools-ensure`), `bin/jdtls-ensure`, and
+`presto-build-cache-setup --from-remote`. Progress, per-step timings and any
+failure are in `~/.local/state/machine-bootstrap/` (`log`, `steps`, `done` or
+`failed`); an interactive zsh says so while it runs or after it fails. It is
+idempotent: rerun `~/dotfiles/bin/machine-bootstrap` to retry.
+
 ### Omnigent config is universal
 
 `omnigent_config/` applies on every profile. Every Omnigent process on a

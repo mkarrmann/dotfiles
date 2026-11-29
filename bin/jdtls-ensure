@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Install the upstream Eclipse jdtls and the java-debug plugin where
+# nvim/lua/plugins/java.lua looks for them. Presence-checked, like
+# ~/.local_init.sh's install_jdtls/install_java_debug, whose pins these mirror;
+# java-debug comes from Nexus rather than `mvn dependency:copy`, which needs a
+# ~/.m2/settings.xml a new machine may not have yet.
+set -euo pipefail
+
+JDTLS_VERSION="${JDTLS_VERSION:-1.56.0}"
+JDTLS_BUILD="${JDTLS_BUILD:-202601291528}"
+JAVA_DEBUG_VERSION="${JAVA_DEBUG_VERSION:-0.53.1}"
+JDTLS_DIR="$HOME/.local/share/jdtls"
+JAVA_DEBUG_JAR="$HOME/.local/share/java-debug/com.microsoft.java.debug.plugin.jar"
+NEXUS=https://maven.thefacebook.com/nexus/content/groups/public
+
+rc=0
+
+if [[ -x "$JDTLS_DIR/bin/jdtls" ]]; then
+  echo "[jdtls] already installed"
+else
+  echo "[jdtls] installing $JDTLS_VERSION"
+  tmp="$(mktemp)"
+  url="https://download.eclipse.org/jdtls/milestones/$JDTLS_VERSION/jdt-language-server-$JDTLS_VERSION-$JDTLS_BUILD.tar.gz"
+  if curl -fsSL --proxy http://fwdproxy:8080 -o "$tmp" "$url"; then
+    mkdir -p "$JDTLS_DIR"
+    tar xzf "$tmp" -C "$JDTLS_DIR"
+    chmod +x "$JDTLS_DIR/bin/jdtls"
+    echo "[jdtls] $JDTLS_VERSION -> $JDTLS_DIR"
+  else
+    echo "WARNING: could not download $url; Java LSP stays off" >&2
+    rc=1
+  fi
+  rm -f "$tmp"
+fi
+
+if [[ -f "$JAVA_DEBUG_JAR" ]]; then
+  echo "[java-debug] already installed"
+else
+  echo "[java-debug] installing $JAVA_DEBUG_VERSION"
+  mkdir -p "$(dirname "$JAVA_DEBUG_JAR")"
+  artifact="com/microsoft/java/com.microsoft.java.debug.plugin/$JAVA_DEBUG_VERSION/com.microsoft.java.debug.plugin-$JAVA_DEBUG_VERSION.jar"
+  if curl -fsSL -o "$JAVA_DEBUG_JAR.part" "$NEXUS/$artifact"; then
+    mv "$JAVA_DEBUG_JAR.part" "$JAVA_DEBUG_JAR"
+    echo "[java-debug] $JAVA_DEBUG_VERSION -> $JAVA_DEBUG_JAR"
+  else
+    rm -f "$JAVA_DEBUG_JAR.part"
+    echo "WARNING: could not download java-debug from Nexus" >&2
+    rc=1
+  fi
+fi
+
+exit "$rc"

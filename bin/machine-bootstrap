@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Set up a new machine with no step from Matt: shell and agent config, Neovim
+# (plugins, treesitter parsers, Mason tools, the Meta language servers), jdtls,
+# and the Presto Maven toolchain with its remote-cache seed.
+#
+# ~/.zshenv (zshenv.stub) clones dotfiles and starts this, detached, the first
+# time any zsh runs on a machine without ~/dotfiles, which on a Metamate
+# OnDemand is the node daemon's login-environment capture. Idempotent: rerun it
+# by hand to retry. The config sync takes the automatic scope, which is config
+# only on such boxes (bin/dotfiles-scope), so nothing here registers the machine
+# as an Omnigent execution host or starts a service.
+#
+# State, under ~/.local/state/machine-bootstrap:
+#   log       everything, each line tagged with its step
+#   steps     one line per step: name, status, seconds
+#   done      written when every step succeeded
+#   failed    the steps that did not, when some failed
+#   running   this run's pid while it runs
+set -uo pipefail
+
+DOTFILES_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/machine-bootstrap"
+mkdir -p "$STATE"
+
+# Started from a terminal rather than by the stub: keep the log complete too.
+if [[ -t 1 ]]; then
+  exec > >(tee -a "$STATE/log") 2>&1
+fi
+
+exec 9>"$STATE/run.lock"
+if command -v flock >/dev/null 2>&1 && ! flock -n 9; then
+  echo "machine-bootstrap: another run holds $STATE/run.lock" >&2
+  exit 0
+fi
+
+# The node's capture marker would follow every child shell otherwise.
+unset AGENTCLOUD_LOGIN_ENV_CAPTURE
+export PATH="$HOME/bin:$HOME/.local/bin:$PATH"
+
+ts() { date '+%F %T'; }
+echo "[$(ts)] machine-bootstrap start on $(hostname -f 2>/dev/null || hostname), dotfiles $(git -C "$DOTFILES_DIR" rev-parse --short HEAD 2>/dev/null)"
+rm -f "$STATE/done" "$STATE/failed" "$STATE/steps"
+echo $$ >"$STATE/running"
+started=$SECONDS
+
+# step NAME COMMAND...: run COMMAND, tag its output, record status and time.
+step() {
+  local name="$1" t0=$SECONDS rc
+  shift
+  echo "[$(ts)] [$name] start"
+  "$@" 2>&1 | while IFS= read -r line; do printf '[%s] %s\n' "$name" "$line"; done
+  rc=${PIPESTATUS[0]}
+  local status=ok
+  ((rc == 0)) || status="failed($rc)"
+  echo "[$(ts)] [$name] $status after $((SECONDS - t0))s"
+  printf '%s %s %ss\n' "$name" "$status" "$((SECONDS - t0))" >>"$STATE/steps"
+  return "$rc"
+}
+
+nvim_binary() {
+  if command -v nvim >/dev/null 2>&1 && command -v tree-sitter >/dev/null 2>&1; then
+    echo "nvim and tree-sitter already installed"
+    return 0
+  fi
+  # devfeature installs Meta's packages without root; OnDemands ship neither.
+  if ! command -v feature >/dev/null 2>&1; then
+    echo "no nvim and no devfeature to install it" >&2
+    return 1
+  fi
+  feature install neovim tree_sitter_cli
+}
+
+# Parsers before Mason: see bin/nvim-tools-ensure on concurrent installs.
+nvim_config_tools() {
+  step nvim-plugins "$DOTFILES_DIR/bin/nvim-plugins-ensure" || return 1
+  step nvim-treesitter "$DOTFILES_DIR/bin/nvim-tools-ensure" treesitter
+  local rc=$?
+  step nvim-mason "$DOTFILES_DIR/bin/nvim-tools-ensure" mason || rc=1
+  return "$rc"
+}
+
+nvim_all() {
+  step nvim-binary nvim_binary || return 1
+  step nvim-meta-exts "$DOTFILES_DIR/bin/nvim-tools-ensure" meta-exts &
+  local exts=$!
+  nvim_config_tools
+  local rc=$?
+  wait "$exts" || rc=1
+  return "$rc"
+}
+
+step sync "$DOTFILES_DIR/sync.sh"
+
+pids=()
+nvim_all &
+pids+=($!)
+step jdtls "$DOTFILES_DIR/bin/jdtls-ensure" &
+pids+=($!)
+if [[ -d "$HOME/fbsource/fbcode/github/presto-trunk" ]]; then
+  step maven-cache "$DOTFILES_DIR/bin/presto-build-cache-setup" --from-remote &
+  pids+=($!)
+fi
+for pid in "${pids[@]}"; do
+  wait "$pid"
+done
+
+rm -f "$STATE/running"
+failed="$(awk '$2 != "ok" {print $1}' "$STATE/steps" | paste -sd' ')"
+echo "[$(ts)] machine-bootstrap finished after $((SECONDS - started))s"
+column -t "$STATE/steps" 2>/dev/null || cat "$STATE/steps"
+if [[ -n "$failed" ]]; then
+  echo "$failed" >"$STATE/failed"
+  echo "[$(ts)] failed: $failed; rerun $DOTFILES_DIR/bin/machine-bootstrap after fixing"
+  exit 1
+fi
+touch "$STATE/done"

@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Headlessly install what an interactive nvim would otherwise fetch on first
+# use, in the background or not at all, so a new machine's first nvim is ready:
+#
+#   treesitter  the parsers the config's nvim-treesitter ensure_installed names
+#   mason       the tools the config's mason.nvim ensure_installed names
+#   meta-exts   meta.nvim's VSCode extensions (nuclide.cpp, nuclide.java, ...),
+#               which carry the Meta language servers. meta.nvim only syncs
+#               them in the background of an interactive session, ~1 GB, and
+#               marks the sync done before it finishes.
+#
+# Run after bin/nvim-plugins-ensure; meta-exts needs only the nvim binary and
+# meta.nvim. Run treesitter before the others: any nvim that starts while
+# parsers are missing begins installing them itself, and two processes building
+# the same parser can clobber each other. Exits non-zero, naming what is still
+# missing, when anything failed.
+set -euo pipefail
+
+usage() { echo "usage: ${0##*/} treesitter|mason|meta-exts" >&2; exit 2; }
+[[ $# -eq 1 ]] || usage
+
+if ! command -v nvim &>/dev/null; then
+  echo "[nvim-tools] nvim not found; skipping $1" >&2
+  exit 0
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+# persistence.nvim keys its session on cwd; keep headless runs off real ones.
+cd "$work"
+script="$work/run.lua"
+
+case "$1" in
+  treesitter)
+    cat >"$script" <<'LUA'
+local function fail(msg)
+  io.stderr:write("[treesitter] " .. msg .. "\n")
+  vim.cmd("cquit 1")
+end
+local plugin = require("lazy.core.config").plugins["nvim-treesitter"]
+if not plugin then
+  return fail("nvim-treesitter is not in the config")
+end
+-- Loading runs LazyVim's config, which starts installing missing parsers; the
+-- install below joins those in flight rather than duplicating them.
+require("lazy").load({ plugins = { "nvim-treesitter" } })
+local want = require("lazy.core.plugin").values(plugin, "opts", false).ensure_installed or {}
+local TS = require("nvim-treesitter")
+TS.install(want, { summary = true }):wait(20 * 60 * 1000)
+local have = {}
+for _, lang in ipairs(TS.get_installed("parsers")) do
+  have[lang] = true
+end
+local missing = vim.tbl_filter(function(lang)
+  return not have[lang]
+end, want)
+if #missing > 0 then
+  return fail("still missing: " .. table.concat(missing, " "))
+end
+io.stdout:write(("[treesitter] %d parsers installed\n"):format(#want))
+vim.cmd("qall!")
+LUA
+    ;;
+  mason)
+    cat >"$script" <<'LUA'
+local function fail(msg)
+  io.stderr:write("[mason] " .. msg .. "\n")
+  vim.cmd("cquit 1")
+end
+local plugin = require("lazy.core.config").plugins["mason.nvim"]
+if not plugin then
+  return fail("mason.nvim is not in the config")
+end
+require("lazy").load({ plugins = { "mason.nvim" } })
+local want = require("lazy.core.plugin").values(plugin, "opts", false).ensure_installed or {}
+local mr = require("mason-registry")
+local refreshed, refresh_ok = false, false
+mr.refresh(function(ok)
+  refreshed, refresh_ok = true, ok
+end)
+vim.wait(5 * 60 * 1000, function()
+  return refreshed
+end, 200)
+if not refresh_ok then
+  return fail("registry refresh failed")
+end
+local problems, pending, reasons = {}, {}, {}
+for _, name in ipairs(want) do
+  local ok, pkg = pcall(mr.get_package, name)
+  if not ok then
+    problems[#problems + 1] = name .. " (not in the registry)"
+  elseif not pkg:is_installed() then
+    pending[#pending + 1] = pkg
+    -- LazyVim's config may have started it already; then just wait for it.
+    if not pkg:is_installing() then
+      pkg:install({}, function(success, result)
+        if not success then
+          reasons[name] = tostring(result)
+        end
+      end)
+    end
+  end
+end
+vim.wait(20 * 60 * 1000, function()
+  for _, pkg in ipairs(pending) do
+    if pkg:is_installing() then
+      return false
+    end
+  end
+  return true
+end, 500)
+for _, pkg in ipairs(pending) do
+  if not pkg:is_installed() then
+    problems[#problems + 1] = pkg.name .. (reasons[pkg.name] and (" (" .. reasons[pkg.name] .. ")") or "")
+  end
+end
+if #problems > 0 then
+  return fail("not installed: " .. table.concat(problems, "; "))
+end
+io.stdout:write(("[mason] %d tools installed: %s\n"):format(#want, table.concat(want, " ")))
+vim.cmd("qall!")
+LUA
+    ;;
+  meta-exts)
+    meta_dir=/usr/share/fb-editor-support/nvim
+    [[ -d "$meta_dir" ]] || meta_dir=/usr/local/share/fb-editor-support/nvim
+    if [[ ! -d "$meta_dir" ]]; then
+      echo "[meta-exts] meta.nvim not installed; skipping" >&2
+      exit 0
+    fi
+    exts_dir="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/meta-vscode-exts"
+    mkdir -p "$exts_dir"
+    # meta.nvim's own background sync runs when this stamp is missing or three
+    # days old. Set it so a session started meanwhile leaves this run alone, and
+    # clear it again on failure so the next session retries.
+    touch "$exts_dir/.last_sync_time"
+    cat >"$script" <<'LUA'
+local done, err = false, nil
+vim.api.nvim_create_autocmd("User", {
+  pattern = "SyncMetaLSComplete",
+  callback = function()
+    done = true
+  end,
+})
+vim.notify = function(msg, level)
+  io.stderr:write("[meta-exts] " .. tostring(msg) .. "\n")
+  if level and level >= vim.log.levels.WARN then
+    err = msg
+  end
+end
+local ok, ext = pcall(require, "meta.lsp.extensions")
+if not ok then
+  io.stderr:write("[meta-exts] " .. tostring(ext) .. "\n")
+  vim.cmd("cquit 1")
+end
+ext.sync_vscode_extensions(true)
+vim.wait(60 * 60 * 1000, function()
+  return done or err ~= nil
+end, 1000)
+vim.cmd(done and not err and "qall!" or "cquit 1")
+LUA
+    # Only meta.nvim, not the user config: its defaults name the extensions,
+    # and this way the download starts before the plugins are installed.
+    if ! nvim --headless --clean -i NONE --cmd "set rtp^=$meta_dir" -c "luafile $script"; then
+      rm -f "$exts_dir/.last_sync_time"
+      exit 1
+    fi
+    exit 0
+    ;;
+  *) usage ;;
+esac
+
+nvim --headless -i NONE -c "luafile $script"

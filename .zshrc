@@ -131,3 +131,14 @@ fi
 # Fix for dotsync2 certificate issue
 export THRIFT_TLS_CL_CERT_PATH=/var/facebook/credentials/mkarrmann/x509/mkarrmann.pem
 export THRIFT_TLS_CL_KEY_PATH=/var/facebook/credentials/mkarrmann/x509/mkarrmann.pem
+
+# A new machine's setup (bin/machine-bootstrap) still running or failed.
+() {
+  local state=${XDG_STATE_HOME:-$HOME/.local/state}/machine-bootstrap
+  [[ -t 2 && -d $state ]] || return 0
+  if [[ -f $state/running ]] && kill -0 "$(<$state/running)" 2>/dev/null; then
+    print -u2 "machine-bootstrap is still setting up this machine (nvim may not be ready): $state/log"
+  elif [[ -f $state/failed ]]; then
+    print -u2 "machine-bootstrap failed: $(<$state/failed). See $state/log; rerun ~/dotfiles/bin/machine-bootstrap"
+  fi
+}
