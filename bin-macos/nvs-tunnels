@@ -35,6 +35,11 @@ NVS_TUNNEL_BOOTSTRAP_LOCK_DIR="${NVS_TUNNEL_BOOTSTRAP_LOCK_DIR:-/tmp/nvs-tunnel-
 NVS_TUNNEL_MONITOR_INTERVAL="${NVS_TUNNEL_MONITOR_INTERVAL:-1}"
 NVS_TUNNEL_RETRY_DELAY="${NVS_TUNNEL_RETRY_DELAY:-5}"
 NVS_TUNNEL_MAX_ATTEMPTS="${NVS_TUNNEL_MAX_ATTEMPTS:-0}"
+# A machine other than the two hubs (an OnDemand bin-macos/nvs-open connected
+# to) goes away when its lease ends; its window stops after this many attempts
+# in a row that never connected, or once its name no longer resolves, rather
+# than ask for Duo forever. bin-macos/nvs-open opens a new one when needed.
+NVS_TUNNEL_GIVE_UP_AFTER="${NVS_TUNNEL_GIVE_UP_AFTER:-3}"
 OMNIGENT_PORT="${OMNIGENT_PORT:-$(omnigent-server-url --port)}"
 OMNIGENT_PRIMARY_FQDN="${OMNIGENT_PRIMARY_FQDN:-$(omnigent-server-url --primary)}"
 OMNIGENT_STANDBY_FQDN="${OMNIGENT_STANDBY_FQDN:-$(omnigent-server-url --standby)}"
@@ -300,6 +305,12 @@ trap cleanup EXIT
 # Reconnect loop — ET handles transient network issues, but if the session
 # itself terminates (devvm restart, Duo expiry, prolonged outage), we retry.
 # Duo re-auth is interactive, so the user sees the prompt in this window.
+is_hub=false
+[[ "$host" != "$OMNIGENT_PRIMARY_FQDN" && "$host" != "$OMNIGENT_STANDBY_FQDN" ]] || is_hub=true
+host_resolves() {
+  python3 -c 'import socket, sys; socket.getaddrinfo(sys.argv[1], None)' "$host" >/dev/null 2>&1
+}
+unconnected_attempts=0
 attempt_number=0
 while true; do
   attempt_number=$((attempt_number + 1))
@@ -354,6 +365,22 @@ while true; do
   if [[ "$NVS_TUNNEL_MAX_ATTEMPTS" -gt 0 && "$attempt_number" -ge "$NVS_TUNNEL_MAX_ATTEMPTS" ]]; then
     [[ "$attempt_failed" == false ]] || exit 1
     exit 0
+  fi
+
+  if [[ "$attempt_ready" == true ]]; then
+    unconnected_attempts=0
+  else
+    unconnected_attempts=$((unconnected_attempts + 1))
+  fi
+  if [[ "$is_hub" == false ]]; then
+    if [[ "$unconnected_attempts" -ge "$NVS_TUNNEL_GIVE_UP_AFTER" ]]; then
+      echo "Giving up on $host after $unconnected_attempts attempts that never connected."
+      exit 1
+    fi
+    if ! host_resolves; then
+      echo "$host no longer resolves (its lease has likely ended); stopping."
+      exit 1
+    fi
   fi
 
   echo ""

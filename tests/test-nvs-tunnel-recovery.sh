@@ -56,6 +56,11 @@ case "$FAKE_MODE" in
     echo "NVS_TUNNEL_READY"
     sleep 0.3
     ;;
+  never)
+    count=$(cat "$FAKE_COUNT" 2>/dev/null || echo 0)
+    echo $((count + 1)) > "$FAKE_COUNT"
+    exit 1
+    ;;
   serialize)
     echo "$host" >> "$FAKE_ENTRIES"
     if [[ "$host" == primary.example.com ]]; then
@@ -123,6 +128,29 @@ run_tunnels 2 primary.example.com TEST-checkout1 > "$TMP/ready.out" 2>&1 \
   || fail "two clean connections failed"
 [[ "$(startup_calls)" == $'--deferred\n--deferred' ]] \
   || fail "expected one 'startup-windows --deferred' per connection, got: $(startup_calls)"
+
+echo "1d. a machine other than the hubs stops after attempts that never connect"
+export FAKE_MODE=never
+rm -f "$FAKE_COUNT"
+if NVS_TUNNEL_GIVE_UP_AFTER=2 run_tunnels 0 localhost --range 32000 --label od > "$TMP/never.out" 2>&1; then
+  fail "a tunnel that never connected exited 0"
+fi
+[[ "$(cat "$FAKE_COUNT")" == 2 ]] || fail "expected 2 attempts before giving up, got $(cat "$FAKE_COUNT")"
+grep -Fq "Giving up on localhost after 2 attempts that never connected." "$TMP/never.out" \
+  || fail "giving up was not reported"
+
+echo "1e. and stops at once when its name no longer resolves"
+rm -f "$FAKE_COUNT"
+if run_tunnels 0 gone.invalid --range 32000 --label od > "$TMP/gone.out" 2>&1; then
+  fail "a tunnel to a vanished machine exited 0"
+fi
+[[ "$(cat "$FAKE_COUNT")" == 1 ]] || fail "expected 1 attempt for a vanished machine, got $(cat "$FAKE_COUNT")"
+grep -Fq "gone.invalid no longer resolves" "$TMP/gone.out" || fail "the vanished machine was not reported"
+
+echo "1f. a hub keeps retrying"
+rm -f "$FAKE_COUNT"
+NVS_TUNNEL_GIVE_UP_AFTER=2 run_tunnels 4 primary.example.com TEST-checkout1 > "$TMP/hub.out" 2>&1 || true
+[[ "$(cat "$FAKE_COUNT")" == 4 ]] || fail "expected the hub to retry up to its 4 attempts, got $(cat "$FAKE_COUNT")"
 
 echo "2. concurrent tunnel processes serialize interactive bootstrap"
 export FAKE_MODE=serialize

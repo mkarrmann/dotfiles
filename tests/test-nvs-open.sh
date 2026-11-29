@@ -31,6 +31,9 @@ case "\$1" in
   move-node-to-workspace)
     echo "move \$3 \$4" >> "$SIM/calls"
     "$JQ" --argjson id "\$3" --arg ws "\$4" 'map(if .["window-id"] == \$id then .workspace = \$ws else . end)' "\$W" > "\$W.tmp" && mv "\$W.tmp" "\$W" ;;
+  close)
+    echo "close \$3" >> "$SIM/calls"
+    "$JQ" --argjson id "\$3" 'map(select(.["window-id"] != \$id))' "\$W" > "\$W.tmp" && mv "\$W.tmp" "\$W" ;;
   workspace) echo "workspace \$2" >> "$SIM/calls" ;;
   focus) echo "focus \$3" >> "$SIM/calls" ;;
 esac
@@ -155,6 +158,18 @@ nvs_open
 check "exit" "$?" "0"
 check "no new window" "$(calls ghostty)" ""
 check "session window back in slot 9" "$(ws_of 10)" "9"
+
+echo "3b. a machine's tunnel window whose nvs-tunnels gave up is replaced"
+desktop
+rm -f "$SIM/up/32999"
+"$JQ" '. + [{"window-id": 30, "app-bundle-id": "com.mitchellh.ghostty", "app-name": "Ghostty", "workspace": "T", "window-title": "devvm9392: tunnels"}]' \
+  "$SIM/windows.json" > "$SIM/w" && mv "$SIM/w" "$SIM/windows.json"
+echo "https://agentcloud.internalmeta.com/$S2" > "$SIM/url"
+echo "ok devvm9392-data-repos 7000 /data/repos" > "$SIM/ensure"
+nvs_open
+check "exit" "$?" "0"
+check "old window closed, new one opened" "$(calls 'close|ghostty devvm9392: tunnels')" \
+  "close 30;ghostty devvm9392: tunnels | nvs-tunnels $OD --range 32000 --label devvm9392;"
 
 echo "4. a hub tunnel window from before --range is refused, not doubled"
 desktop

@@ -217,6 +217,12 @@ new_ghostty_window() {
 
 if ! tunnel_up; then
   tunnel_wid="$(ghostty_window_with_title "^$(re_escape "$prefix"): tunnels$")"
+  if [[ -n "$tunnel_wid" ]] && ! is_hub && ! pgrep -f "nvs-tunnels $(re_escape "$host") " >/dev/null 2>&1; then
+    # Its nvs-tunnels gave up (the machine went away, or Duo was never
+    # approved): the window is only a message now.
+    aerospace close --window-id "$tunnel_wid" >/dev/null 2>&1 || true
+    tunnel_wid=""
+  fi
   if [[ -z "$tunnel_wid" ]]; then
     wid="$(new_ghostty_window "$prefix: tunnels" "nvs-tunnels $host --range $base --label $prefix")" ||
       die "Could not open a tunnel window for $host"
