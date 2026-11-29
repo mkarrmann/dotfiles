@@ -8,9 +8,11 @@
 # "Plugin X is not installed" errors. init.sh runs this before enabling the
 # units, so they only ever find plugins already in place.
 #
-# Installs missing plugins only; never updates installed ones. Fails if any
-# plugin is still missing afterwards, since `Lazy! install` itself exits 0
-# whether or not its clones succeeded.
+# Installs missing plugins only, at the commits pinned in the tracked
+# nvim/lazy-lock.json (as lazy's own startup install does, and unlike a bare
+# `Lazy! install`, which takes each branch head); never updates installed ones.
+# Fails if any plugin is still missing afterwards, since the install itself
+# exits 0 whether or not its clones succeeded.
 set -euo pipefail
 
 if ! command -v nvim &>/dev/null; then
@@ -18,7 +20,7 @@ if ! command -v nvim &>/dev/null; then
   exit 0
 fi
 
-nvim --headless "+Lazy! install" "+lua
+nvim --headless "+lua require('lazy.manage').install({ wait = true, show = false, lockfile = true })" "+lua
 local missing = {}
 for name, plugin in pairs(require('lazy.core.config').plugins) do
   if not plugin._.installed then

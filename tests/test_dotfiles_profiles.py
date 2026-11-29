@@ -454,7 +454,8 @@ class SyncProfileTest(ProfileFixture):
             ".shell_env", ".shellrc", ".shell_aliases", ".shell_functions",
             ".bashrc", ".bash_profile", ".zshrc", ".zprofile", ".zshenv",
             ".screenrc", ".inputrc", ".tmux.conf", ".git-prompt.sh",
-            "nvim_init.lua", "wofi_config", "sway_config", "ghostty_config",
+            "nvim_init.lua", "nvim/lazy-lock.json", "nvim/local/config/meta.lua",
+            "nvim/local/plugins/meta.lua", "wofi_config", "sway_config", "ghostty_config",
             "xkb/symbols/my_us_xkb",
             "claude_config/CLAUDE.md", "claude_config/meta-config.toml",
             "claude_config/statusline.sh", "claude_config/obsidian-vault.conf",
@@ -578,6 +579,25 @@ class SyncProfileTest(ProfileFixture):
         settings = json.loads(self.settings.read_text())
         self.assertEqual(settings["statusLine"]["command"], "~/.claude/statusline.sh")
         self.assertIn("WorktreeCreate", settings["hooks"])
+
+    def test_nvim_lock_is_shared_and_meta_config_is_work_only(self):
+        nvim = self.home / ".config/nvim"
+        self.env["DOTFILES_PROFILE"] = "desktop"
+        self.assert_success(self.run_script(self.script))
+        self.assertEqual((nvim / "lazy-lock.json").resolve(), self.dotfiles / "nvim/lazy-lock.json")
+        self.assertFalse((nvim / "lua/config/meta.lua").exists())
+        self.assertFalse((nvim / "lua/config/local.lua").exists())
+        self.env["DOTFILES_PROFILE"] = "work"
+        self.assert_success(self.run_script(self.script))
+        for kind in ("config", "plugins"):
+            self.assertEqual(
+                (nvim / f"lua/{kind}/meta.lua").resolve(), self.dotfiles / f"nvim/local/{kind}/meta.lua"
+            )
+        local = nvim / "lua/config/local.lua"
+        self.assertEqual(local.read_text(), 'require("config.meta")\n')
+        local.write_text('require("config.meta")\nvim.g.machine_specific = true\n')
+        self.assert_success(self.run_script(self.script))
+        self.assertIn("machine_specific", local.read_text())
 
     def test_config_scope_on_a_mac_loads_no_launchd_jobs(self):
         self.env["DOTFILES_PROFILE"] = "work"

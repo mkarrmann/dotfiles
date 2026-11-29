@@ -358,6 +358,20 @@ link_one "$DOTFILES_DIR/nvim_init.lua" "$HOME/.config/nvim/init.lua"
 sync_link_dir "$DOTFILES_DIR/nvim/lua/config" "$HOME/.config/nvim/lua/config" "*.lua"
 sync_link_dir "$DOTFILES_DIR/nvim/lua/plugins" "$HOME/.config/nvim/lua/plugins" "*.lua"
 sync_link_dir "$DOTFILES_DIR/nvim/lua/lib" "$HOME/.config/nvim/lua/lib" "*.lua"
+# Tracked so a new machine installs the same plugin commits. lazy.nvim writes
+# the lock through this link, so a :Lazy update shows up as a dotfiles diff.
+link_one "$DOTFILES_DIR/nvim/lazy-lock.json" "$HOME/.config/nvim/lazy-lock.json"
+# Meta tooling: meta.nvim, Meta language servers, fwdproxy for parser and Mason
+# downloads. config/local.lua is the machine-local hook options.lua requires;
+# it is created, never rewritten, so a machine can still put its own lines there.
+if [[ "$DOTFILES_PROFILE" == work ]]; then
+  link_one "$DOTFILES_DIR/nvim/local/config/meta.lua" "$HOME/.config/nvim/lua/config/meta.lua"
+  link_one "$DOTFILES_DIR/nvim/local/plugins/meta.lua" "$HOME/.config/nvim/lua/plugins/meta.lua"
+  if [[ ! -e "$HOME/.config/nvim/lua/config/local.lua" ]]; then
+    printf 'require("config.meta")\n' >"$HOME/.config/nvim/lua/config/local.lua"
+    echo "created $HOME/.config/nvim/lua/config/local.lua"
+  fi
+fi
 
 # ~/bin (platform-specific takes priority over cross-platform)
 mkdir -p "$HOME/bin"
