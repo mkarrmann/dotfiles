@@ -5,3 +5,6 @@ __pycache__/
 # this was 93MB. Nothing here generates them, so this is purely a guard: a
 # stray `git add -A` would otherwise put one in history permanently.
 hot_event_source_*.json
+
+# Per-machine: lazy.nvim rewrites it on every plugin update.
+nvim/lazy-lock.json

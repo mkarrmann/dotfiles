@@ -394,9 +394,20 @@ link_one "$DOTFILES_DIR/nvim_init.lua" "$HOME/.config/nvim/init.lua"
 sync_link_dir "$DOTFILES_DIR/nvim/lua/config" "$HOME/.config/nvim/lua/config" "*.lua"
 sync_link_dir "$DOTFILES_DIR/nvim/lua/plugins" "$HOME/.config/nvim/lua/plugins" "*.lua"
 sync_link_dir "$DOTFILES_DIR/nvim/lua/lib" "$HOME/.config/nvim/lua/lib" "*.lua"
-# Tracked so a new machine installs the same plugin commits. lazy.nvim writes
-# the lock through this link, so a :Lazy update shows up as a dotfiles diff.
-link_one "$DOTFILES_DIR/nvim/lazy-lock.json" "$HOME/.config/nvim/lazy-lock.json"
+# lazy-lock.json is per-machine and untracked: lazy.nvim rewrites it on every
+# update. Turn the link an earlier sync.sh made into dotfiles back into a plain
+# file, keeping the lock it pointed to.
+lazy_lock="$HOME/.config/nvim/lazy-lock.json"
+if [[ -L "$lazy_lock" && "$(readlink "$lazy_lock")" == "$DOTFILES_DIR/nvim/lazy-lock.json" ]]; then
+  if [[ -f "$lazy_lock" ]]; then
+    lazy_lock_tmp="$(mktemp "$lazy_lock.XXXXXX")"
+    cp "$lazy_lock" "$lazy_lock_tmp"
+    chmod 644 "$lazy_lock_tmp"
+    mv "$lazy_lock_tmp" "$lazy_lock"
+  else
+    rm "$lazy_lock"
+  fi
+fi
 # Meta tooling: meta.nvim, Meta language servers, fwdproxy for parser and Mason
 # downloads. config/local.lua is the machine-local hook options.lua requires;
 # it is created, never rewritten, so a machine can still put its own lines there.
