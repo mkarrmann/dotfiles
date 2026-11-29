@@ -79,6 +79,8 @@ case "\$verb" in
 esac
 EOF
 printf '#!/bin/bash\necho "arrange $*" >> "%s/calls"\n' "$SIM" > "$BIN/arrange-workspaces"
+# nvim --server ADDR --remote-expr EXPR: the RPC call that lists the changes.
+printf '#!/bin/bash\nprintf "%%s\\n" "$2" "$4" > "%s/nvim"\n' "$SIM" > "$BIN/nvim"
 # pgrep -f PATTERN: against the running commands listed in $SIM/procs.
 printf '#!/bin/bash\ngrep -Eq -- "$2" "%s/procs"\n' "$SIM" > "$BIN/pgrep"
 chmod +x "$BIN"/*
@@ -136,6 +138,10 @@ check "exit" "$?" "0"
 check "no new window" "$(calls ghostty)" ""
 check "session window moved to the checkout's workspace" "$(ws_of 10)" "4"
 check "focus" "$(calls 'workspace|focus')" "workspace 4;focus 11;"
+check "the session's changes are listed in its nvim" "$(head -n 1 "$SIM/nvim")" "localhost:30123"
+expr="$(sed -n 2p "$SIM/nvim")"
+check "for the session's folder" \
+  "$(printf '%s' "$expr" | sed -E "s/.*\\['[^']*', '([^']*)'.*/\\1/" | base64 -d)" "/home/mkarrmann/checkout2/fbsource"
 
 echo "2. a session on a machine with no tunnel: tunnel window on T, nvim in the first free slot"
 desktop

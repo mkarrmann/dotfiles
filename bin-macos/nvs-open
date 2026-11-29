@@ -29,6 +29,9 @@
 #      slot: a hub checkout's own AeroSpace workspace (bin-macos/workspaces),
 #      else one of DYNAMIC_SLOTS, kept for that nvim for as long as the slot
 #      has windows.
+#   6. Lists what the session changed (its draft commits and uncommitted
+#      edits) in that nvim's quickfix list: nvim/lua/lib/session-changes.lua,
+#      sent over RPC, so the host needs nothing installed for it.
 #
 # State: ~/.local/state/nvs-open/{hosts,slots,log}.
 set -euo pipefail
@@ -74,6 +77,7 @@ re_escape() { printf '%s' "$1" | sed 's/[][\\.*^$+?(){}|]/\\&/g'; }
 # ── Arguments ─────────────────────────────────────────────────────────
 
 session_id=""
+session_title=""
 host=""
 path=""
 while [[ $# -gt 0 ]]; do
@@ -113,6 +117,7 @@ if [[ -n "$session_id" ]]; then
   inspect="$(agentcloudctl inspect -s "$session_id" --json 2>/dev/null)" || die "agentcloudctl inspect failed for $session_id"
   host="$(jq -r '(.attached_nodes // [])[0] // empty' <<< "$inspect")"
   path="$(jq -r '.workspace // empty' <<< "$inspect")"
+  session_title="$(jq -r '.title // empty' <<< "$inspect")"
   [[ -n "$host" ]] || die "This session runs in Metamate's cloud, with no machine to open it on."
   [[ "$path" == /* ]] || die "Session $session_id on $host has no folder ($path)."
 fi
@@ -306,3 +311,13 @@ if [[ "$slot" != "$OVERFLOW_WORKSPACE" ]]; then
 fi
 aerospace workspace "$slot" || true
 aerospace focus --window-id "$nvim_wid" || true
+
+# ── 6. What the session changed ──────────────────────────────────────
+
+b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
+changes_lua="$SCRIPT_DIR/../nvim/lua/lib/session-changes.lua"
+if [[ -f "$changes_lua" ]]; then
+  nvim --server "localhost:$local_port" --remote-expr \
+    "luaeval('assert(loadstring(vim.base64.decode(_A[1])))().show(vim.base64.decode(_A[2]), vim.base64.decode(_A[3]))', ['$(base64 < "$changes_lua" | tr -d '\n')', '$(b64 "$path")', '$(b64 "Metamate: ${session_title:-$root}")'])" \
+    >/dev/null 2>&1 || echo "could not list the session's changes in $session"
+fi
