@@ -84,8 +84,9 @@ esac
 exit 0
 STUB
 
-# A deep link raises the window pinned to its origin (696), or, with
-# $SIM/omnigent-new-window, lands a new one. Each records the lock it ran under:
+# A deep link raises the window pinned to its origin (696 for workspace 1's
+# session s1, 690N for workspace N's sN), or, with $SIM/omnigent-new-window,
+# lands a new one. Each records the lock it ran under:
 # the run's pid, and the lock directory's inode and birth time, which a lock let
 # go and taken again would change.
 cat > "$BIN/open" <<'STUB'
@@ -99,7 +100,8 @@ case "${1:-}" in
       printf '9001\t1\tOmnigent\tMy chat\tv_accordion\th_tiles\n' >> "$SIM/windows"
       echo 9001 > "$SIM/focused"
     else
-      echo 696 > "$SIM/focused"
+      session="${1##*/c/}"
+      if [ "$session" = s1 ]; then echo 696; else echo "690${session#s}"; fi > "$SIM/focused"
     fi
     ;;
 esac
@@ -115,8 +117,14 @@ case "$url" in
   */.well-known/t3/environment)
     [ -e "$SIM/down-$port" ] && exit 7
     echo "{\"environmentId\": \"$(cat "$SIM/env-$port" 2>/dev/null || echo "env-$port")\"}" ;;
-  */v1/hosts) echo '{"hosts":[{"name":"mac.example","host_id":"h-mac"}]}' ;;
-  */v1/sessions*) echo '{"data":[{"id":"s1","host_id":"h-mac","workspace":"/Users/me","title":"My chat"}]}' ;;
+  */v1/hosts) echo '{"hosts":[{"name":"mac.example","host_id":"h-mac"},{"name":"devvm20365.cco0.facebook.com","host_id":"h-cco"},{"name":"devvm36111.ftw0.facebook.com","host_id":"h-ftw"}]}' ;;
+  */v1/sessions*)
+    printf '{"data":[{"id":"s1","host_id":"h-mac","workspace":"/Users/me","title":"My chat"}'
+    for ws in 2 3 4 5 6 7 8; do
+      if [ $((ws % 2)) = 0 ]; then host=h-cco; else host=h-ftw; fi
+      printf ',{"id":"s%s","host_id":"%s","workspace":"/home/me/checkout%s","title":"Chat %s"}' "$ws" "$host" "$((ws / 2))" "$ws"
+    done
+    echo ']}' ;;
   http://127.0.0.1:*/) [ -e "$SIM/down-$port" ] && exit 7 ;;
 esac
 exit 0
@@ -191,13 +199,6 @@ chmod +x "$BIN"/*
 
 ORIGINS=(
   "1 http://local.t3.localhost:3780 local"
-  "2 http://cco-checkout1.t3.localhost:13780 cco-checkout1"
-  "3 http://ftw-checkout1.t3.localhost:23780 ftw-checkout1"
-  "4 http://cco-checkout2.t3.localhost:13780 cco-checkout2"
-  "5 http://ftw-checkout2.t3.localhost:23780 ftw-checkout2"
-  "6 http://cco-checkout3.t3.localhost:13780 cco-checkout3"
-  "7 http://ftw-checkout3.t3.localhost:23780 ftw-checkout3"
-  "8 http://cco-checkout4.t3.localhost:13780 cco-checkout4"
 )
 
 # new_desktop DIR -- a desktop in DIR/sim with every window in place and every
@@ -222,7 +223,11 @@ new_desktop() {
     done
     for ws in 1 2 3 4 5 6 7 8; do
       printf '%s\t%s\tGoogle Chrome\tNew Tab - Google Chrome - Me\tv_accordion\th_tiles\n' "$((4090 + ws))" "$ws"
-      printf '%s\t%s\tBrave Browser\tT3 Code (Beta)\tv_accordion\th_tiles\n' "$((4700 + ws))" "$ws"
+      if [ "$ws" = 1 ]; then
+        printf '%s\t%s\tBrave Browser\tT3 Code (Beta)\tv_accordion\th_tiles\n' "$((4700 + ws))" "$ws"
+      else
+        printf '%s\t%s\tOmnigent\tChat %s\tv_accordion\th_tiles\n' "$((6900 + ws))" "$ws" "$ws"
+      fi
       printf '%s\t%s\tOrchest\tWorkspace — Orchest [abcd000%s]\th_tiles\th_tiles\n' "$((4280 + ws))" "$ws" "$ws"
     done
     printf '696\t1\tOmnigent\tMy chat\tv_accordion\th_tiles\n'
@@ -306,7 +311,7 @@ changes "a Chrome window appearing on an unmanaged workspace" '1; END { print 91
 changes "a terminal whose title no longer matches its row" '$1 == 212 { $4 = "zsh" } 1'
 changes "a Chrome window that became a profile picker" '$1 == 4093 { $4 = "Who'"'"'s using Chrome?" } 1'
 changes "a Chrome window showing a T3 Code page" '$1 == 4093 { $4 = "cco-checkout1.t3.localhost - Network error" } 1'
-changes "a T3 Code window on an error page" '$1 == 4703 { $4 = "ftw-checkout1.t3.localhost" } 1'
+changes "a T3 Code window on an error page" '$1 == 4701 { $4 = "local.t3.localhost" } 1'
 changes "a layout container change" '$1 == 4093 { $5 = "h_tiles" } 1'
 changes "a workspace root layout change" '$2 == 3 { $6 = "v_accordion" } 1'
 changes "a Slack window whose title no longer says Slack" '$1 == 4087 { $4 = "Calendar - Google Chrome - Me" } 1'
@@ -349,15 +354,15 @@ t3-window-scope() { "$BIN/t3-window-scope" "$@"; }
 curl() { "$BIN/curl" "$@"; }
 t3_digest() { rm -f "$T3_ENV_IDS"; steady_t3; }
 t3_base=$(t3_digest)
-check "lists every T3 Code window by origin" "8" "$(grep -c '^t3win ' <<< "$t3_base")"
+check "lists every T3 Code window by origin" "1" "$(grep -c '^t3win ' <<< "$t3_base")"
 echo env-cco-2 > "$SIM/env-13780"
 check "changes it: a server whose state was reset (new environment id)" "yes" "$([[ "$(t3_digest)" != "$t3_base" ]] && echo yes || echo no)"
 rm -f "$SIM/env-13780"; touch "$SIM/down-23780"
 check "changes it: a server not answering" "yes" "$([[ "$(t3_digest)" != "$t3_base" ]] && echo yes || echo no)"
 rm -f "$SIM/down-23780"
-rm "$T3_STATE_DIR/ftw-checkout2/.t3-servers/env-13780"
+rm "$T3_STATE_DIR/local/.t3-servers/env-13780"
 missing=$(t3_digest)
-: > "$T3_STATE_DIR/ftw-checkout2/.t3-servers/env-13780"
+: > "$T3_STATE_DIR/local/.t3-servers/env-13780"
 check "changes it: an origin gaining a server it is set up with" "yes" "$([[ "$missing" != "$t3_base" ]] && echo yes || echo no)"
 check "and back" "$t3_base" "$(t3_digest)"
 POOL="$T3_PAIRING_DIR/devvm20365.cco0.facebook.com"
@@ -446,7 +451,7 @@ use_desk() {
 run_sw() {
   env -i HOME="$SANDBOX" PATH="$BIN:/usr/bin:/bin" SIM="$SIM" TMPDIR="$DESK" \
     STARTUP_LOCK_DIR="$LOCK" STARTUP_WINDOWS_TIMESTAMPS=0 T3_LOCAL_SERVER_WAIT=0 \
-    SIM_SETTINGS_SLEEP="${SIM_SETTINGS_SLEEP:-0.2}" "$STARTUP" "$@"
+    SIM_SETTINGS_SLEEP="${SIM_SETTINGS_SLEEP:-0.2}" T3_PAIRING_TOKEN_WAIT="${T3_PAIRING_TOKEN_WAIT:-30}" "$STARTUP" "$@"
 }
 calls() { grep -c -- "$1" "$SIM/calls" || true; }
 fresh_calls() { : > "$SIM/calls"; rm -f "$SIM/deeplinks"; }
@@ -466,7 +471,7 @@ new_desktop "$DESK"
 fresh_calls
 run_sw > "$DESK/run.out" 2>&1 || true
 check "runs in full" "full" "$(fast_taken "$DESK/run.out")"
-check "reconciling the rows" "yes" "$(grep -q '\[Chrome: ws3\]' "$DESK/run.out" && grep -q '\[T3: ws3\] assigning T3 Code window' "$DESK/run.out" && echo yes || echo no)"
+check "reconciling the rows" "yes" "$(grep -q '\[Chrome: ws3\]' "$DESK/run.out" && grep -q '\[T3: ws1\] assigning T3 Code window' "$DESK/run.out" && grep -q '\[Omnigent: ws3\] pinning workspace 3 to ftw-checkout1' "$DESK/run.out" && echo yes || echo no)"
 check "laying out workspaces 1-8 and T" "1" "$(calls 'arrange-workspaces 1 2 3 4 5 6 7 8 T')"
 check "ending clean" "Done." "$(tail -n 1 "$DESK/run.out")"
 check "and recording its digest" "yes" "$([[ -s "$STEADY" ]] && echo yes || echo no)"
@@ -492,8 +497,8 @@ group_steady() {
   check "but not laying out workspaces 1-8 and T" "0" "$(calls 'arrange-workspaces 1 2')"
   check "only checking their splits (a monitor unplugged and back changes nothing else)" "1" \
     "$(calls 'arrange-workspaces --splits 1 2 3 4 5 6 7 8 T')"
-  check "moving no window but onto the workspace it is on (the tunnel checks before, Omnigent's pin)" \
-    "aerospace move 201 T|aerospace move 204 T|aerospace move 696 1" "$(grep 'aerospace move' "$SIM/calls" | sort | paste -sd '|' -)"
+  check "moving no window but onto the workspace it is on (the tunnel checks before, Omnigent's pins)" \
+    "aerospace move 201 T|aerospace move 204 T|aerospace move 6902 2|aerospace move 6903 3|aerospace move 6904 4|aerospace move 6905 5|aerospace move 6906 6|aerospace move 6907 7|aerospace move 6908 8|aerospace move 696 1" "$(grep 'aerospace move' "$SIM/calls" | sort | paste -sd '|' -)"
   check "nor listing T3 Code's windows again" "0" "$(calls 't3-window-scope --list-windows')"
   check "leaving the digest as it was" "$recorded" "$(cat "$STEADY")"
   [[ "$(fast_taken "$DESK/run2.out")" == fast ]] || { echo "--- run output:"; cat "$DESK/run2.out"; } >&2
@@ -524,7 +529,7 @@ group_fallback() {
   check "which runs the rows and ends clean" "0 yes Done." \
     "$rc $(grep -q '\[Chrome: ws3\]' "$DESK/run6.out" && echo yes || echo no) $(tail -n 1 "$DESK/run6.out")"
   check "and sweeps the extra Omnigent window" "Z" "$(awk -F'\t' '$1 == 9001 { print $2 }' "$SIM/windows")"
-  check "pinning twice, both in the same process" "2 1" \
+  check "pinning every workspace in both runs, all in the same process" "16 1" \
     "$(wc -l < "$SIM/deeplinks" | tr -d ' ') $(awk '{ print $1 }' "$SIM/deeplinks" | sort -u | wc -l | tr -d ' ')"
   check "under the same lock, never let go: same pid in it, same directory" "1" \
     "$(awk '{ print $2, $3, $4 }' "$SIM/deeplinks" | sort -u | wc -l | tr -d ' ')"
@@ -544,7 +549,7 @@ group_reasons() {
   run_sw > "$DESK/run8.out" 2>&1 || true
   check "a row waiting on a tunnel" "full" "$(fast_taken "$DESK/run8.out")"
   echo env-ftw-2 > "$SIM/env-23780"
-  for label in local cco-checkout1 ftw-checkout1 cco-checkout2 ftw-checkout2 cco-checkout3 ftw-checkout3 cco-checkout4; do
+  for label in local; do
     mv "$SANDBOX/.local/state/t3-windows/Brave-Browser/$label/.t3-servers/env-23780" \
        "$SANDBOX/.local/state/t3-windows/Brave-Browser/$label/.t3-servers/env-ftw-2"
   done
@@ -569,12 +574,12 @@ group_warnings() {
   check "a full run with a warning a rerun might fix forgets the digest" "full no" \
     "$(fast_taken "$DESK/run12.out") $(exists "$STEADY")"
   rm -f "$SIM/orchest-fails"
-  rm "$SANDBOX/.local/state/t3-windows/Brave-Browser/ftw-checkout2/.t3-servers/env-13780"
+  rm "$SANDBOX/.local/state/t3-windows/Brave-Browser/local/.t3-servers/env-13780"
   fresh_calls
   started=$SECONDS
-  run_sw > "$DESK/run14.out" 2>&1 || true
+  T3_PAIRING_TOKEN_WAIT=300 run_sw > "$DESK/run14.out" 2>&1 || true
   check "so the next run is full; one whose only warning is a link waiting on a token (without waiting for one)" "full 1 yes" \
-    "$(fast_taken "$DESK/run14.out") $(grep -c 'no pairing token from devvm20365.cco0.facebook.com' "$DESK/run14.out") $( (( SECONDS - started < 20 )) && echo yes || echo no)"
+    "$(fast_taken "$DESK/run14.out") $(grep -c 'no pairing token from devvm20365.cco0.facebook.com' "$DESK/run14.out") $( (( SECONDS - started < 150 )) && echo yes || echo no)"
   check "still records its digest" "yes" "$([[ -s "$STEADY" ]] && echo yes || echo no)"
   fresh_calls
   run_sw > "$DESK/run15.out" 2>&1 || true
@@ -585,7 +590,7 @@ group_warnings() {
   fresh_calls
   run_sw > "$DESK/run16.out" 2>&1 || true
   check "until its tunnel pools a token: then a full run, which links it" "full 1 yes" \
-    "$(fast_taken "$DESK/run16.out") $(calls 't3-window-scope @chrome http://ftw-checkout2.t3.localhost:23780 --link-only') $(exists "$SANDBOX/.local/state/t3-windows/Brave-Browser/ftw-checkout2/.t3-servers/env-13780")"
+    "$(fast_taken "$DESK/run16.out") $(calls 't3-window-scope @chrome http://local.t3.localhost:3780 --link-only') $(exists "$SANDBOX/.local/state/t3-windows/Brave-Browser/local/.t3-servers/env-13780")"
 }
 
 group_concurrent() {
