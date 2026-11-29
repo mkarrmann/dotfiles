@@ -544,6 +544,18 @@ if [[ "$DOTFILES_PROFILE" == work ]]; then
     # would drop 56 untracked symlinks inside a source repo.
     [[ -e "${ws}.hg" || -e "${ws}.sl" || -e "${ws}.git" ]] && continue
     ws_real="$(readlink -f "${ws%/}")"
+    # Nor is a directory inside one: an OnDemand's ~/fbcode links to
+    # fbsource/fbcode, which holds a configerator/ directory of its own.
+    inside_repo=false
+    ancestor="$(dirname "$ws_real")"
+    while [[ "$ancestor" != / ]]; do
+      if [[ -e "$ancestor/.hg" || -e "$ancestor/.sl" || -e "$ancestor/.git" ]]; then
+        inside_repo=true
+        break
+      fi
+      ancestor="$(dirname "$ancestor")"
+    done
+    [[ "$inside_repo" == false ]] || continue
     if printf '%s\n' "$seen_ws" | grep -Fqx -- "$ws_real"; then
       continue
     fi

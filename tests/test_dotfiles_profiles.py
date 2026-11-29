@@ -737,6 +737,12 @@ class SyncProfileTest(ProfileFixture):
             (directory / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {name}\n---\n")
         (self.dotfiles / "agent_config/skills-global.list").write_text("common-skill\n")
         (self.home / "checkout1/fbsource").mkdir(parents=True)
+        # An OnDemand's ~/fbcode links into a checkout, and fbcode/ holds a
+        # configerator/ directory: not a workspace root.
+        repo = self.home.parent / "data/repos/fbsource"
+        (repo / ".hg").mkdir(parents=True)
+        (repo / "fbcode/configerator").mkdir(parents=True)
+        (self.home / "fbcode").symlink_to(repo / "fbcode")
         (self.dotfiles / "agent_config/meta-workspace-preferences.md").touch()
         rules = self.dotfiles / "agent_config/global-development-preferences.md"
 
@@ -769,6 +775,8 @@ class SyncProfileTest(ProfileFixture):
         self.assertEqual(
             (self.home / "checkout1/AGENTS.md").resolve(), self.dotfiles / "agent_config/meta-workspace-preferences.md"
         )
+        for stray in ("CLAUDE.md", "AGENTS.md", ".claude"):
+            self.assertFalse((repo / "fbcode" / stray).exists(), stray)
 
         # Desktop profile: keeps global skills in ~/.agents/skills and ~/.claude/skills,
         # prunes work meta skills from ~/.codex/skills and ~/.pi/agent/skills.
