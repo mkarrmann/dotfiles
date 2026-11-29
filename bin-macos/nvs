@@ -7,11 +7,20 @@ set -euo pipefail
 # Automatically reconnects if the server restarts (e.g. via nvs-restart),
 # keeping the Ghostty window alive across server restarts.
 #
-# Usage: nvs SESSION_NAME
+# Usage: nvs [--port LOCAL_PORT] SESSION_NAME
+#
+# Without --port the session is one of the host's declared ones, forwarded to
+# the same port here. --port names where a host's --range forward put it
+# (bin-macos/nvs-open).
 
-session="${1:?usage: nvs SESSION_NAME}"
+port=""
+if [[ "${1:-}" == --port ]]; then
+  port="${2:?usage: nvs [--port LOCAL_PORT] SESSION_NAME}"
+  shift 2
+fi
+session="${1:?usage: nvs [--port LOCAL_PORT] SESSION_NAME}"
 
-port=$(printf '%s' "$session" | cksum | awk '{ print 7000 + ($1 % 1000) }')
+[[ -n "$port" ]] || port=$(printf '%s' "$session" | cksum | awk '{ print 7000 + ($1 % 1000) }')
 
 is_ready() {
   nvim --server "localhost:$port" --remote-expr '1' >/dev/null 2>&1

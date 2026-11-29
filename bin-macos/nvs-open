@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+# nvs-open: open the focused Metamate session's working copy in Neovim, on
+# whatever machine the session runs, next to the session's window.
+#
+#   nvs-open                         the session in the focused Brave window
+#   nvs-open --session ID            that session
+#   nvs-open --host FQDN --path P    a folder on a machine, no session needed
+#
+# Bound to alt-e in aerospace.toml. What it does:
+#   1. Finds the session: the focused window's URL in Brave carries its id.
+#   2. Asks Metamate where it runs: `agentcloudctl inspect` names the machine
+#      and folder. A session with no machine runs in Metamate's cloud, which
+#      nothing here can reach; it says so and stops.
+#   3. Makes sure the Mac has a tunnel to that machine: each host gets a block
+#      of 1000 local ports, BASE..BASE+999, forwarded to its 7000-7999 (the
+#      nvim servers, and nvs-control on 7999), by a tunnel window on
+#      workspace T (bin-macos/nvs-tunnels --range). A machine with no tunnel
+#      yet costs one Duo approval; a hub devserver whose tunnel predates
+#      --range gets a second, range-only connection.
+#   4. Asks the host's nvs-control for an nvim in the workspace that holds the
+#      folder (bin/nvs-ensure there), reusing one already open.
+#   5. Opens a Ghostty window on it (bin-macos/nvs --port), or finds the one
+#      already open, and puts it and the session's window in the workspace's
+#      slot: a hub checkout's own AeroSpace workspace (bin-macos/workspaces),
+#      else one of DYNAMIC_SLOTS, kept for that nvim for as long as the slot
+#      has windows.
+#
+# State: ~/.local/state/nvs-open/{hosts,slots,log}.
+set -euo pipefail
+
+# Appended: AeroSpace runs this with a bare PATH, and a caller's own comes first.
+PATH="$PATH:$HOME/bin:/opt/homebrew/bin:/usr/local/bin"
+SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+
+STATE_DIR="${NVS_OPEN_STATE_DIR:-$HOME/.local/state/nvs-open}"
+HOSTS_FILE="$STATE_DIR/hosts"
+SLOTS_FILE="$STATE_DIR/slots"
+LOG_FILE="$STATE_DIR/log"
+DYNAMIC_SLOTS="${NVS_OPEN_DYNAMIC_SLOTS:-9 A B}"
+TUNNEL_WORKSPACE="T"
+OVERFLOW_WORKSPACE="Z"
+BROWSER_APP="Brave Browser"
+BROWSER_BUNDLE="com.brave.Browser"
+GHOSTTY_BUNDLE="com.mitchellh.ghostty"
+TUNNEL_WAIT="${NVS_OPEN_TUNNEL_WAIT:-300}"
+# Local port blocks, one per host. Under macOS's ephemeral range (49152+).
+BASE_FIRST=30000
+BASE_LAST=48000
+
+mkdir -p "$STATE_DIR"
+touch "$HOSTS_FILE" "$SLOTS_FILE"
+if [[ -z "${NVS_OPEN_NO_LOG:-}" ]]; then
+  exec >>"$LOG_FILE" 2>&1
+fi
+echo "== $(date '+%F %T') nvs-open $*"
+
+notify() {
+  echo "$1"
+  osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "nvs-open"' -e 'end run' \
+    -- "$1" >/dev/null 2>&1 || true
+}
+
+die() { notify "$1"; exit 1; }
+
+# ── Arguments ─────────────────────────────────────────────────────────
+
+session_id=""
+host=""
+path=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --session) session_id="${2:?}"; shift 2 ;;
+    --host) host="${2:?}"; shift 2 ;;
+    --path) path="${2:?}"; shift 2 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+# ── 1. The session, and the window it is in ───────────────────────────
+
+focused="$(aerospace list-windows --focused --format '%{window-id}|%{app-bundle-id}|%{workspace}' 2>/dev/null || true)"
+focused_wid="${focused%%|*}"
+focused_rest="${focused#*|}"
+focused_bundle="${focused_rest%%|*}"
+session_wid=""
+
+if [[ -z "$session_id" && -z "$host" ]]; then
+  [[ "$focused_bundle" == "$BROWSER_BUNDLE" ]] || die "Focus a Metamate session's window in $BROWSER_APP first."
+  url="$(osascript -e "tell application \"$BROWSER_APP\" to get URL of active tab of front window" 2>/dev/null || true)"
+  # https://agentcloud.internalmeta.com/<session id>[?dock=...]
+  session_id="$(printf '%s' "$url" | sed -nE 's#^https://agentcloud\.internalmeta\.com/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})([/?#].*)?$#\1#p')"
+  [[ -n "$session_id" ]] || die "Not a Metamate session: $url"
+  session_wid="$focused_wid"
+fi
+
+# ── 2. Where it runs ──────────────────────────────────────────────────
+
+if [[ -n "$session_id" ]]; then
+  inspect="$(agentcloudctl inspect -s "$session_id" --json 2>/dev/null)" || die "agentcloudctl inspect failed for $session_id"
+  host="$(jq -r '(.attached_nodes // [])[0] // empty' <<< "$inspect")"
+  path="$(jq -r '.workspace // empty' <<< "$inspect")"
+  [[ -n "$host" ]] || die "This session runs in Metamate's cloud, with no machine to open it on."
+  [[ "$path" == /* ]] || die "Session $session_id on $host has no folder ($path)."
+fi
+[[ -n "$host" && -n "$path" ]] || die "usage: nvs-open [--session ID | --host FQDN --path PATH]"
+echo "session=${session_id:-none} host=$host path=$path"
+
+# ── 3. The host's tunnel ──────────────────────────────────────────────
+
+workspaces_json="$("$SCRIPT_DIR/workspaces" --json 2>/dev/null || echo '{"workspaces":[]}')"
+primary_fqdn="$("$SCRIPT_DIR/../bin/omnigent-server-url" --primary 2>/dev/null || true)"
+standby_fqdn="$("$SCRIPT_DIR/../bin/omnigent-server-url" --standby 2>/dev/null || true)"
+
+# The hubs' blocks are fixed, so their startup-windows tunnel rows can name
+# them; other hosts take the next free block.
+host_base() {
+  local h="$1" base
+  case "$h" in
+    "$primary_fqdn") echo 30000; return ;;
+    "$standby_fqdn") echo 31000; return ;;
+  esac
+  base="$(awk -v h="$h" '$1 == h { print $2; exit }' "$HOSTS_FILE")"
+  if [[ -z "$base" ]]; then
+    for ((base = 32000; base <= BASE_LAST; base += 1000)); do
+      awk -v b="$base" '$2 == b { found = 1 } END { exit !found }' "$HOSTS_FILE" || break
+    done
+    (( base <= BASE_LAST )) || die "No free local port block for $h; prune $HOSTS_FILE"
+    printf '%s %s\n' "$h" "$base" >> "$HOSTS_FILE"
+  fi
+  echo "$base"
+}
+
+# Session-name prefix: the hubs' own (CCO, FTW), else the short hostname.
+host_prefix() {
+  local p
+  p="$(jq -r --arg h "$1" '[.workspaces[] | select(.host == $h) | .nvsSession | split("-")[0]][0] // empty' <<< "$workspaces_json")"
+  printf '%s\n' "${p:-${1%%.*}}"
+}
+
+base="$(host_base "$host")"
+prefix="$(host_prefix "$host")"
+control_port=$((base + 999))
+
+control() {
+  printf '%s\n' "$1" | nc -w "${2:-5}" 127.0.0.1 "$control_port" 2>/dev/null | head -n 1
+}
+
+ghostty_window_with_title() {
+  aerospace list-windows --all --json --format '%{window-id}%{app-bundle-id}%{window-title}' 2>/dev/null \
+    | jq -r --arg b "$GHOSTTY_BUNDLE" --arg re "$1" \
+      '[.[] | select(."app-bundle-id" == $b and (."window-title" | test($re)))][0]["window-id"] // empty'
+}
+
+ghostty_ids() {
+  aerospace list-windows --all --json --format '%{window-id}%{app-bundle-id}' 2>/dev/null \
+    | jq -r --arg b "$GHOSTTY_BUNDLE" '.[] | select(."app-bundle-id" == $b) | .["window-id"]' | sort
+}
+
+# Same window recipe as startup-windows' create_ghostty_window. Prints the new
+# window's id.
+new_ghostty_window() {
+  local title="$1" cmd="$2" before new_id
+  before="$(ghostty_ids)"
+  osascript \
+    -e 'on run argv' \
+    -e '  set theTitle to item 1 of argv' \
+    -e '  set theCmd to item 2 of argv' \
+    -e '  set titleSeq to "printf '\''\\033]0;%s\\007'\'' " & quoted form of theTitle & " && exec zsh -lc " & quoted form of theCmd' \
+    -e '  tell application "Ghostty"' \
+    -e '    set cfg to new surface configuration' \
+    -e '    set command of cfg to "zsh -lic " & quoted form of titleSeq' \
+    -e '    set initial working directory of cfg to (POSIX path of (path to home folder))' \
+    -e '    set wait after command of cfg to true' \
+    -e '    set environment variables of cfg to {"GHOSTTY_WORKSPACE_TITLE=" & theTitle}' \
+    -e '    new window with configuration cfg' \
+    -e '  end tell' \
+    -e 'end run' \
+    -- "$title" "$cmd" >/dev/null
+  for _ in $(seq 1 40); do
+    sleep 0.25
+    new_id="$(comm -13 <(printf '%s\n' "$before") <(ghostty_ids) | head -n 1)"
+    if [[ -n "$new_id" ]]; then
+      echo "$new_id"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if [[ "$(control ping)" != ok* ]]; then
+  range_wid="$(ghostty_window_with_title "^$prefix: nvim range$")"
+  tunnel_wid="$(ghostty_window_with_title "^$prefix: tunnels$")"
+  if [[ -n "$range_wid" || ( -n "$tunnel_wid" && "$host" != "$primary_fqdn" && "$host" != "$standby_fqdn" ) ]]; then
+    echo "a tunnel window for $host is already connecting"
+  elif [[ -n "$tunnel_wid" ]]; then
+    # A hub's own tunnel window, from before its startup-windows row had
+    # --range: a second connection carries the range alone.
+    wid="$(new_ghostty_window "$prefix: nvim range" "nvs-tunnels $host --range $base --range-only --label $prefix")" ||
+      die "Could not open a tunnel window for $host"
+    aerospace move-node-to-workspace --window-id "$wid" "$TUNNEL_WORKSPACE" || true
+  else
+    wid="$(new_ghostty_window "$prefix: tunnels" "nvs-tunnels $host --range $base --label $prefix")" ||
+      die "Could not open a tunnel window for $host"
+    aerospace move-node-to-workspace --window-id "$wid" "$TUNNEL_WORKSPACE" || true
+  fi
+  notify "Connecting to $host: approve Duo if asked."
+  for ((waited = 0; waited < TUNNEL_WAIT; waited += 2)); do
+    [[ "$(control ping)" == ok* ]] && break
+    sleep 2
+  done
+  [[ "$(control ping)" == ok* ]] || die "No tunnel to $host after ${TUNNEL_WAIT}s (see its window on workspace $TUNNEL_WORKSPACE)."
+fi
+
+# ── 4. An nvim in the workspace ───────────────────────────────────────
+
+reply="$(control "ensure $prefix $path" 60)"
+[[ "$reply" == ok\ * ]] || die "$host: ${reply:-no answer from nvs-control}"
+read -r _ok session port root <<< "$reply"
+local_port=$((base + port - 7000))
+echo "nvim: $session on $host:$port (localhost:$local_port), root $root"
+
+# ── 5. Its window, in its slot ────────────────────────────────────────
+
+nvim_wid="$(ghostty_window_with_title "^$session( |$)")"
+if [[ -z "$nvim_wid" ]]; then
+  nvim_wid="$(new_ghostty_window "$session" "nvs --port $local_port $session")" ||
+    die "Could not open a Ghostty window for $session"
+fi
+
+slot="$(jq -r --arg s "$session" '[.workspaces[] | select(.nvsSession == $s) | .workspace][0] // empty' <<< "$workspaces_json")"
+if [[ -z "$slot" ]]; then
+  slot="$(awk -v h="$host" -v s="$session" '$2 == h && $3 == s { print $1; exit }' "$SLOTS_FILE")"
+fi
+if [[ -z "$slot" ]]; then
+  # A slot is held while it has windows; an empty one is free again.
+  for candidate in $DYNAMIC_SLOTS; do
+    holder="$(awk -v c="$candidate" '$1 == c { print $2 " " $3; exit }' "$SLOTS_FILE")"
+    if [[ -n "$holder" ]]; then
+      count="$(aerospace list-windows --workspace "$candidate" --count 2>/dev/null || echo 1)"
+      [[ "$count" == 0 ]] || continue
+      awk -v c="$candidate" '$1 != c' "$SLOTS_FILE" > "$SLOTS_FILE.tmp" && mv "$SLOTS_FILE.tmp" "$SLOTS_FILE"
+    fi
+    slot="$candidate"
+    printf '%s %s %s\n' "$slot" "$host" "$session" >> "$SLOTS_FILE"
+    break
+  done
+fi
+if [[ -z "$slot" ]]; then
+  slot="$OVERFLOW_WORKSPACE"
+  notify "Every slot ($DYNAMIC_SLOTS) is in use; $session is on $OVERFLOW_WORKSPACE."
+fi
+echo "slot: $slot"
+
+aerospace move-node-to-workspace --window-id "$nvim_wid" "$slot" || true
+[[ -z "$session_wid" ]] || aerospace move-node-to-workspace --window-id "$session_wid" "$slot" || true
+if [[ "$slot" != "$OVERFLOW_WORKSPACE" ]]; then
+  arrange-workspaces --force "$slot" || true
+fi
+aerospace workspace "$slot" || true
+aerospace focus --window-id "$nvim_wid" || true

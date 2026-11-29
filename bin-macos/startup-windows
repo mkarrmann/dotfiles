@@ -228,8 +228,9 @@ WORKSPACES=(
   "1|chrome|Chrome: ws1"
   "1|omnigent|Omnigent: ws1"
   "1|t3|T3: ws1"
-  "T|ghostty|FTW: tunnels|FTW.*tunnels|~|nvs-tunnels devvm36111.ftw0.facebook.com FTW-checkout1:~/checkout1 FTW-checkout2:~/checkout2 FTW-checkout3:~/checkout3"
-  "T|ghostty|CCO: tunnels|CCO.*tunnels|~|nvs-tunnels devvm20365.cco0.facebook.com CCO-checkout1:~/checkout1 CCO-checkout2:~/checkout2 CCO-checkout3:~/checkout3 CCO-checkout4:~/checkout4"
+  # --range: the hubs' fixed local port blocks in bin-macos/nvs-open.
+  "T|ghostty|FTW: tunnels|FTW.*tunnels|~|nvs-tunnels devvm36111.ftw0.facebook.com --range 31000 FTW-checkout1:~/checkout1 FTW-checkout2:~/checkout2 FTW-checkout3:~/checkout3"
+  "T|ghostty|CCO: tunnels|CCO.*tunnels|~|nvs-tunnels devvm20365.cco0.facebook.com --range 30000 CCO-checkout1:~/checkout1 CCO-checkout2:~/checkout2 CCO-checkout3:~/checkout3 CCO-checkout4:~/checkout4"
   # No "Omnigent: tunnel" entry: mac_proxy is owned by the launchd job
   # com.mkarrmann.omnigent-tunnel so that a kill self-heals in seconds.
   # retire_omnigent_tunnel_window below closes any window left from before.
@@ -273,6 +274,8 @@ done
 WORKSPACES=("${enabled_workspaces[@]}")
 
 SWEEP_WORKSPACE="Z"
+# bin-macos/nvs-open's tunnel windows: "HOST: tunnels", "CCO: nvim range".
+TUNNEL_WINDOW_PATTERN=": (tunnels|nvim range)$"
 
 CHROME_APP="Google Chrome"
 CHROME_INVALID_TITLE_PATTERN="^Who.s using Chrome\\?$"
@@ -2442,14 +2445,16 @@ if ! reconcile_expected_managed_windows 20; then
   ((failures++)) || true
 fi
 
-# Sweep unmatched Ghostty windows from managed workspaces
+# Sweep unmatched Ghostty windows from managed workspaces. Not the tunnel
+# windows bin-macos/nvs-open opens on T for other machines.
 matched_pattern=$(printf '%s\n' "${matched_ids[@]}" | jq -R -s 'split("\n") | map(select(. != "") | tonumber)')
 for ws in $(managed_workspaces); do
   stray_ids=$(aerospace list-windows --workspace "$ws" --json 2>/dev/null \
-    | jq -r --argjson matched "$matched_pattern" \
+    | jq -r --argjson matched "$matched_pattern" --arg tunnels "$TUNNEL_WINDOW_PATTERN" \
       '[.[] | select(
         ."app-name" == "Ghostty" and
-        (.["window-id"] | IN($matched[]) | not)
+        (.["window-id"] | IN($matched[]) | not) and
+        (.["window-title"] | test($tunnels) | not)
       )] | .[]["window-id"]') || true
   for wid in $stray_ids; do
     [[ -z "$wid" ]] && continue

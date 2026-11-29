@@ -15,10 +15,18 @@ set -euo pipefail
 # Auto-reconnects if the ET session terminates (devvm restart, network
 # outage beyond ET's tolerance, Duo expiry). Duo re-auth may be required.
 #
-# Usage: nvs-tunnels HOST [--t3-pairing] SESSION[:WORKDIR] [SESSION[:WORKDIR] ...]
+# Usage: nvs-tunnels HOST [--t3-pairing] [--range BASE [--range-only]] [--label LABEL]
+#                   [SESSION[:WORKDIR] ...]
 # Example: nvs-tunnels devvm36111.ftw0.facebook.com FTW-checkout1:~/checkout1
 # --t3-pairing also mints the T3 Code pairing tokens the Mac's T3 Code windows
 # need (bin-macos/startup-windows adds it while those windows are on).
+# --range BASE also forwards the host's whole nvim port range, 7000-7999, to
+# BASE..BASE+999 here: every session bin/nvs-ensure starts there later, and
+# nvs-control on 7999, is reachable with no new connection (bin-macos/nvs-open).
+# With it no SESSION is needed. --range-only forwards that range and nothing
+# else, for a second connection to a host whose tunnel predates --range.
+# --label names the window ("LABEL: tunnels"); by default the first SESSION's
+# prefix, or the host's short name.
 
 NVS_CLIP_PORT="${NVS_CLIP_PORT:-8765}"
 PERSISTENCE_PORT="${PERSISTENCE_PORT:-7847}"
@@ -43,17 +51,30 @@ T3_PORT="${T3_PORT:-$(topology_value T3_PORT 3780)}"
 T3_PRIMARY_TUNNEL_PORT="${T3_PRIMARY_TUNNEL_PORT:-$(topology_value T3_PRIMARY_TUNNEL_PORT 13780)}"
 T3_STANDBY_TUNNEL_PORT="${T3_STANDBY_TUNNEL_PORT:-$(topology_value T3_STANDBY_TUNNEL_PORT 23780)}"
 
-host="${1:?usage: nvs-tunnels HOST [--t3-pairing] SESSION[:WORKDIR] ...}"
+host="${1:?usage: nvs-tunnels HOST [--t3-pairing] [--range BASE [--range-only]] [--label LABEL] [SESSION[:WORKDIR] ...]}"
 shift
 t3_pairing=false
+range_base=""
+range_only=false
+label=""
 sessions=()
-for arg in "$@"; do
-  if [[ "$arg" == --t3-pairing ]]; then t3_pairing=true; else sessions+=("$arg"); fi
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --t3-pairing) t3_pairing=true; shift ;;
+    --range) range_base="${2:?--range needs a BASE port}"; shift 2 ;;
+    --range-only) range_only=true; shift ;;
+    --label) label="${2:?--label needs a value}"; shift 2 ;;
+    *) sessions+=("$1"); shift ;;
+  esac
 done
 set -- ${sessions[@]+"${sessions[@]}"}
 
-if [[ $# -eq 0 ]]; then
-  echo "ERROR: at least one SESSION required" >&2
+if [[ $# -eq 0 && -z "$range_base" ]]; then
+  echo "ERROR: at least one SESSION, or --range, required" >&2
+  exit 1
+fi
+if [[ "$range_only" == true && ( -z "$range_base" || $# -gt 0 ) ]]; then
+  echo "ERROR: --range-only takes --range and no SESSION" >&2
   exit 1
 fi
 
@@ -62,9 +83,14 @@ nvs_port() {
 }
 
 # Derive tunnel label from first session's prefix (e.g. "FTW" from "FTW-checkout1")
-first_session="${1%%:*}"
-prefix="${first_session%%-*}"
-tunnel_label="${prefix}: tunnels"
+if [[ -z "$label" && $# -gt 0 ]]; then
+  first_session="${1%%:*}"
+  label="${first_session%%-*}"
+fi
+tunnel_label="${label:-${host%%.*}}: tunnels"
+# Not "...: tunnels": startup-windows' tunnel rows match that, and this window
+# is not theirs.
+[[ "$range_only" == false ]] || tunnel_label="${label:-${host%%.*}}: nvim range"
 
 tunnel_spec=""
 session_names=""
@@ -85,6 +111,12 @@ for spec in "$@"; do
   echo "  $session -> localhost:$port"
 done
 
+if [[ -n "$range_base" ]]; then
+  [[ -n "$tunnel_spec" ]] && tunnel_spec+=","
+  tunnel_spec+="${range_base}-$((range_base + 999)):7000-7999"
+  echo "  nvim range 7000-7999 -> localhost:${range_base}-$((range_base + 999)) (nvs-control on $((range_base + 999)))"
+fi
+
 case "$host" in
   "$OMNIGENT_PRIMARY_FQDN")
     omnigent_local_port="$OMNIGENT_PRIMARY_TUNNEL_PORT"
@@ -99,6 +131,10 @@ case "$host" in
     t3_local_port=""
     ;;
 esac
+if [[ "$range_only" == true ]]; then
+  omnigent_local_port=""
+  t3_local_port=""
+fi
 if [[ -n "$omnigent_local_port" ]]; then
   tunnel_spec+=",${omnigent_local_port}:${OMNIGENT_PORT}"
   echo "  Omnigent candidate -> localhost:${omnigent_local_port}"
@@ -130,7 +166,17 @@ if [[ "$t3_pairing" == true ]]; then
   t3_windows=$(workspaces --json 2>/dev/null | jq '[.workspaces[] | select((.t3Url // "") != "")] | length' 2>/dev/null || echo 8)
   t3_mint="(\$HOME/dotfiles/bin/t3-pairing-tokens $((2 * ${t3_windows:-8})) 2>/dev/null || true) & "
 fi
-remote_cmd="echo ${ready_marker}; (\$HOME/bin/omnigent-hub cache-routing --force-remount --json >/dev/null 2>&1 || true) & ${t3_mint}nvs-status${session_names}; exec sleep infinity"
+nvs_status=""
+[[ -z "$session_names" ]] || nvs_status="nvs-status${session_names}; "
+# A machine whose dotfiles predate nvs-control.socket gets it here once sync.sh
+# has staged it; nothing on one that has neither.
+control_start=""
+[[ -z "$range_base" ]] || control_start="(systemctl --user start nvs-control.socket >/dev/null 2>&1 || true); "
+if [[ "$range_only" == true ]]; then
+  remote_cmd="echo ${ready_marker}; ${control_start}exec sleep infinity"
+else
+  remote_cmd="echo ${ready_marker}; (\$HOME/bin/omnigent-hub cache-routing --force-remount --json >/dev/null 2>&1 || true) & ${t3_mint}${control_start}${nvs_status}exec sleep infinity"
+fi
 T3_PAIRING_DIR="${T3_PAIRING_DIR:-$HOME/.local/state/t3-pairing}"
 saved_t3_tokens=""
 
@@ -283,9 +329,12 @@ while true; do
   # ET requires reverse tunnels to be merged into a single -r flag
   # (comma-separated), not passed as multiple -r flags. Same shape as
   # the -t forward-tunnel spec built above.
+  reverse_args=(-r "$NVS_CLIP_PORT:$NVS_CLIP_PORT,$PERSISTENCE_PORT:$PERSISTENCE_PORT,$ORCHEST_REMOTE_PORT:$ORCHEST_LOCAL_PORT")
+  # The host's first connection already holds these.
+  [[ "$range_only" == false ]] || reverse_args=()
   NVS_TUNNEL_BOOTSTRAP=v3 x2ssh -et "$host" \
     -t "$tunnel_spec" \
-    -r "$NVS_CLIP_PORT:$NVS_CLIP_PORT,$PERSISTENCE_PORT:$PERSISTENCE_PORT,$ORCHEST_REMOTE_PORT:$ORCHEST_LOCAL_PORT" \
+    ${reverse_args[@]+"${reverse_args[@]}"} \
     -c "zsh -lc '${remote_cmd}'" > >(tee "$attempt_log" | grep --line-buffered -v 'T3_PAIR ') 2>&1 &
   et_pid=$!
 

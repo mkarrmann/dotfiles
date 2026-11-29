@@ -127,6 +127,10 @@ alt-shift-period = 'resize smart +50'
 # Fullscreen
 alt-f = 'fullscreen'
 
+# Open the focused Metamate session's working copy in Neovim, on its machine,
+# in the session's slot (bin-macos/nvs-open; log in ~/.local/state/nvs-open/log)
+alt-e = 'exec-and-forget ~/bin/nvs-open'
+
 # Enter service mode
 alt-shift-semicolon = 'mode service'
 
