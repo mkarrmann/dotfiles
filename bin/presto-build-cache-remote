@@ -100,8 +100,10 @@ cmd_upload() {
   mkdir -p "$STATE"
   state=$STATE/uploaded-cache-$commit
   touch "$state"
+  # A build that finishes while another upload runs queues behind it, then
+  # uploads only what is still missing.
   exec 9>"$state.lock"
-  flock -n 9 || { log "another upload is running"; return 0; }
+  flock 9
   now=$(date +%s)
 
   # Entries are complete once buildinfo.xml exists: the extension writes it last.
