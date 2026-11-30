@@ -243,13 +243,13 @@ skill_scope() {
   fi
 }
 
-# A workspace root (~/checkoutN) carries every skill, global ones included:
-# Metamate 3 starts its hosted Claude Code with a per-session CLAUDE_CONFIG_DIR
-# that links everything in ~/.claude except skills/ (agentcloud spec 2783), so
-# the workspace is the only place such a session finds them. A local session
-# sees a global skill at both levels and lists it once (verified 2026-11-24).
+# Scope "all" takes every skill. ~/.claude/skills does: Claude Code is told about
+# all of them everywhere, as Codex and Pi are. Metamate 3's hosted Claude Code
+# loads no ~/.claude/skills (agentcloud spec 2783) and gets them from Metamate
+# settings instead (bin/metamate-skills-sync), so they are no longer linked into
+# ~/checkoutN/.claude/skills, where such a session listed each one twice.
 skill_in_scope() {
-  [[ "$2" == workspace ]] || [[ "$(skill_scope "$1")" == "$2" ]]
+  [[ "$2" == all ]] || [[ "$(skill_scope "$1")" == "$2" ]]
 }
 
 skill_dirs() {
@@ -505,8 +505,14 @@ fi
 # Cross-agent standard skills (agentskills.io): natively discovered by Pi,
 # Codex, OpenCode/Metacode, Devin, and Omnigent without per-agent copies.
 link_skills_scoped "$HOME/.agents/skills" global
-# Standalone Claude Code (and Muse) read ~/.claude/skills rather than ~/.agents/skills.
-link_skills_scoped "$HOME/.claude/skills" global
+# Standalone Claude Code (and Muse) read ~/.claude/skills rather than ~/.agents/skills:
+# every skill there on a work machine, as Codex and Pi get every skill in theirs;
+# elsewhere, like them, the global ones.
+if [[ "$DOTFILES_PROFILE" == work ]]; then
+  link_skills_scoped "$HOME/.claude/skills" all
+else
+  link_skills_scoped "$HOME/.claude/skills" global
+fi
 # Omnigent currently creates each private Codex home under
 # <session-workspace>/.codex-tmp. Redirect that directory outside Eden so
 # SQLite/WAL and transcript writes do not become repository file-change events.
@@ -560,7 +566,8 @@ if [[ "$DOTFILES_PROFILE" == work ]]; then
       continue
     fi
     seen_ws="${seen_ws}${seen_ws:+$'\n'}${ws_real}"
-    link_skills_scoped "$ws_real/.claude/skills" workspace
+    # Prunes the skill links this script once made here (see skill_in_scope).
+    link_skills_scoped "$ws_real/.claude/skills" none
     # Workspace-layout rules belong to the checkout, not to every machine, so they
     # live here rather than in global-development-preferences.md. Both names are
     # needed and neither duplicates the other: Claude Code reads only CLAUDE.md

@@ -746,9 +746,13 @@ class SyncProfileTest(ProfileFixture):
         (self.dotfiles / "agent_config/meta-workspace-preferences.md").touch()
         rules = self.dotfiles / "agent_config/global-development-preferences.md"
 
-        # Work profile: global skills live in ~/.agents/skills and ~/.claude/skills;
-        # meta skills live in checkout1/.claude/skills, ~/.codex/skills, ~/.pi/agent/skills
-        # without duplicating global skills into codex/pi homes.
+        # Work profile: global skills live in ~/.agents/skills; Claude Code's
+        # ~/.claude/skills holds every skill; the rest go to ~/.codex/skills and
+        # ~/.pi/agent/skills without duplicating the global ones there. A checkout
+        # gets no skill links, and loses the ones an older sync.sh made.
+        stale = self.home / "checkout1/.claude/skills/meta-only-skill"
+        stale.parent.mkdir(parents=True)
+        stale.symlink_to(meta_skill)
         self.env["DOTFILES_PROFILE"] = "work"
         self.env["PI_CODING_AGENT_DIR"] = "/tmp/omnigent_pi_ephemeral123"
         result = self.run_script(self.script)
@@ -757,21 +761,15 @@ class SyncProfileTest(ProfileFixture):
         self.assertEqual((self.home / ".codex/AGENTS.md").resolve(), rules)
         self.assertEqual((self.home / ".pi/agent/AGENTS.md").resolve(), rules)
         self.assertEqual((self.home / ".agents/skills/common-skill").resolve(), global_skill)
-        self.assertEqual((self.home / ".claude/skills/common-skill").resolve(), global_skill)
         self.assertFalse((self.home / ".agents/skills/meta-only-skill").exists())
         self.assertFalse((self.home / ".agents/skills/vendored-skill").exists())
-        for meta_dir in (
-            self.home / "checkout1/.claude/skills",
-            self.home / ".codex/skills",
-            self.home / ".pi/agent/skills",
-        ):
+        for name, src in (("common-skill", global_skill), ("meta-only-skill", meta_skill), ("vendored-skill", vendored_skill)):
+            self.assertEqual((self.home / ".claude/skills" / name).resolve(), src)
+        for meta_dir in (self.home / ".codex/skills", self.home / ".pi/agent/skills"):
             self.assertEqual((meta_dir / "meta-only-skill").resolve(), meta_skill)
             self.assertEqual((meta_dir / "vendored-skill").resolve(), vendored_skill)
-        # A checkout workspace gets the global skills too (8bce7a4); the
-        # codex and pi homes do not duplicate them.
-        self.assertEqual((self.home / "checkout1/.claude/skills/common-skill").resolve(), global_skill)
-        for meta_dir in (self.home / ".codex/skills", self.home / ".pi/agent/skills"):
             self.assertFalse((meta_dir / "common-skill").exists())
+        self.assertEqual(list((self.home / "checkout1/.claude/skills").iterdir()), [])
         self.assertEqual(
             (self.home / "checkout1/AGENTS.md").resolve(), self.dotfiles / "agent_config/meta-workspace-preferences.md"
         )
@@ -784,9 +782,10 @@ class SyncProfileTest(ProfileFixture):
         self.assert_success(self.run_script(self.script))
         self.assertEqual((self.home / ".agents/skills/common-skill").resolve(), global_skill)
         self.assertEqual((self.home / ".pi/agent/AGENTS.md").resolve(), rules)
-        for work_dir in (self.home / ".codex/skills", self.home / ".pi/agent/skills"):
+        for work_dir in (self.home / ".codex/skills", self.home / ".pi/agent/skills", self.home / ".claude/skills"):
             self.assertFalse((work_dir / "meta-only-skill").exists())
             self.assertFalse((work_dir / "vendored-skill").exists())
+        self.assertEqual((self.home / ".claude/skills/common-skill").resolve(), global_skill)
 
     def test_validate_skill_frontmatter_flags_unquoted_colon_in_description(self):
         bad = self.dotfiles / "agent_config/skills/bad-yaml-skill"

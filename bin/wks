@@ -9,7 +9,7 @@
 #
 # new: worktrees of ~/checkout1's repos (or --from another checkout's: its
 #   commit), at REV with --at; the workspace instructions (AGENTS.md, CLAUDE.md)
-#   and skills linked in as sync.sh links them into ~/checkoutN; its headless
+#   linked in as sync.sh links them into ~/checkoutN; its headless
 #   nvim started (bin/nvs-ensure). With --session, a Metamate thread in
 #   <label>/fbsource (Claude Code unless --harness), first message --prompt;
 #   its URL is printed. Open it and press alt-e (bin-macos/nvs-open) for the
@@ -84,14 +84,9 @@ cmd_new() {
     fi
   done
 
-  # What sync.sh puts in a ~/checkoutN: the workspace instructions, and the
-  # skills (checkout1's links, which sync.sh keeps current).
+  # What sync.sh puts in a ~/checkoutN: the workspace instructions.
   ln -s "$DOTFILES_DIR/agent_config/meta-workspace-preferences.md" "$root/AGENTS.md"
   ln -s "$DOTFILES_DIR/agent_config/meta-workspace-preferences.md" "$root/CLAUDE.md"
-  if [[ -d "$HOME/checkout1/.claude/skills" ]]; then
-    mkdir -p "$root/.claude"
-    ln -s "$HOME/checkout1/.claude/skills" "$root/.claude/skills"
-  fi
 
   local nvim
   if nvim="$("$DOTFILES_DIR/bin/nvs-ensure" --prefix "$(host_prefix)" "$root/fbsource" 2>&1)"; then
@@ -171,7 +166,7 @@ cmd_done() {
     ( cd "$HOME/checkout1/$repo" && sl worktree remove -y "$root/$repo" >/dev/null )
     echo "wks: removed $root/$repo"
   done
-  rm -f "$root/AGENTS.md" "$root/CLAUDE.md" "$root/.claude/skills"
+  rm -f "$root/AGENTS.md" "$root/CLAUDE.md" "$root/.claude/skills"  # .claude/skills: from before
   rmdir "$root/.claude" 2>/dev/null || true
   rmdir "$root" || die "$root still holds files; left it"
 

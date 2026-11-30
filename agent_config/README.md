@@ -30,9 +30,8 @@ is the default.
 1. **Symlinks** global skills (`skills-global.list`) into the cross-agent
    standard `~/.agents/skills/` (natively read by Pi, Codex, OpenCode,
    Devin, and Omnigent) plus `~/.claude/skills/` (for standalone Claude Code
-   and Muse). On `work` hosts, Meta-scoped skills link into
-   `~/checkoutN/.claude/skills/` (for Claude and Muse, which walk above repo
-   roots) and into `~/.codex/skills/` and `~/.pi/agent/skills/` (whose
+   and Muse; all skills there). On `work` hosts, the other skills link
+   into `~/.codex/skills/` and `~/.pi/agent/skills/` (whose
    `.agents/skills` walk stops at the repo root), plus `skills-codex/`
    (non-LSP CLI skills like `glass`) on work Linux. Global rules
    (`global-development-preferences.md`) link into `~/.claude/rules/`,
@@ -125,26 +124,23 @@ Enforcement is not discovery: an agent meets a policy only by being denied,
 after it has already spent the turn. So pair one with a skill that explains the
 practice beforehand (`no_foreground_wait` ↔ `waiting-without-polling`).
 
-## Skills: scoping and the listing budget
+## Skills: where each harness finds them
 
-Claude Code and Omnigent both walk the ancestor `.claude/skills/` chain
-upward from cwd, so a skill need not live in `~/.claude/skills` to be
-found. `sync.sh` uses that to scope by workspace:
+Every skill in `skills/` (the vendored meta-powertools ones included) reaches
+every harness:
 
-- Names in `skills-global.list` → `~/.claude/skills/`, advertised
-  everywhere including non-Meta trees such as `~/repos/*`.
-- Everything else, including all of `skills/meta-powertools-vendored/`,
-  → `~/checkoutN/.claude/skills/`, advertised only while cwd is inside a
-  Meta checkout. Workspace roots are detected as any `$HOME/*` directory
-  containing an `fbsource/` or `configerator/` checkout, so a relocated
-  or extra checkout is picked up without editing the script.
-- The global names are linked into `~/checkoutN/.claude/skills/` as well.
-  Metamate 3's hosted Claude Code loads no `~/.claude/skills` (its
-  per-session config folder links everything else), so the workspace is
-  where it finds them; a local session lists such a skill once.
+- `~/.agents/skills/` (the cross-agent standard, read by Codex, Pi, OpenCode,
+  Devin and Omnigent): the names in `skills-global.list`.
+- `~/.codex/skills/` and `~/.pi/agent/skills/` on work hosts: the rest.
+- `~/.claude/skills/` (standalone Claude Code and Muse): all of them on work
+  hosts, the global ones elsewhere (as Codex and Pi).
+- Metamate 3: all of them, uploaded to its settings by
+  `bin/metamate-skills-sync` (its hosted Claude Code loads no
+  `~/.claude/skills`), every 15 minutes from the primary hub.
 
-Keep the global list short: each entry costs context in every unrelated
-session.
+Nothing is linked into `~/checkoutN/.claude/skills/` any more: Metamate's
+hosted Claude Code listed every skill there twice, once from the checkout and
+once from its settings. `sync.sh` prunes the links it made there.
 
 `skills-codex/` holds skills for Codex alone, for capabilities Claude already
 has natively (e.g. `glass` for semantic code navigation, which Claude gets
