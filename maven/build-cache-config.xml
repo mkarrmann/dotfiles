@@ -8,6 +8,8 @@
     <global>
       <excludes>
         <exclude glob="node_modules" entryType="DIRECTORY"/>
+        <!-- presto-openapi's build writes this into src/main/resources, so it would key a built checkout apart from a fresh one -->
+        <exclude glob="_full_spec.yaml" entryType="FILE"/>
       </excludes>
     </global>
     <plugins>
