@@ -4,7 +4,7 @@
 # (the focused Metamate window's URL), osascript (new Ghostty windows),
 # agentcloudctl (session locations), nvs-control-request (a hub's nvs-control,
 # up while $SIM/up/PORT names the host) and nvim (the changes RPC). Asserts on
-# the windows it opens, where it puts them, what it focuses, and its slots.
+# the windows it opens, where it puts them, and what it focuses.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -27,7 +27,7 @@ case "\$1" in
     if [[ " \$* " == *" --focused "* ]]; then
       id="\$(cat "$SIM/focused")"
       if [[ "\$*" == *app-bundle-id* ]]; then
-        "$JQ" -r --arg id "\$id" '.[] | select((.["window-id"]|tostring) == \$id) | "\(.["window-id"])|\(.["app-bundle-id"])"' "\$W"
+        "$JQ" -r --arg id "\$id" '.[] | select((.["window-id"]|tostring) == \$id) | "\(.["window-id"])|\(.["app-bundle-id"])|\(.workspace)"' "\$W"
       else
         echo "\$id"
       fi
@@ -129,50 +129,50 @@ check() {
 calls() { grep -E "^($1)" "$SIM/calls" | tr '\n' ';'; }
 ws_of() { "$JQ" -r --argjson id "$1" '.[] | select(.["window-id"] == $id) | .workspace' "$SIM/windows.json"; }
 
-echo "1. a session in a hub checkout: its workspace's open terminal is focused"
+echo "1. a session in a hub checkout: its terminal, already open, is focused where it is"
 desktop
 echo "https://agentcloud.internalmeta.com/$S1?dock=files" > "$SIM/url"
 echo "ok CCO-checkout2 7123 /home/mkarrmann/checkout2" > "$SIM/ensure"
 nvs_open
 check "exit" "$?" "0"
 check "no new window" "$(calls ghostty)" ""
-check "the session's window joins the checkout's workspace" "$(ws_of 10)" "4"
-check "focus ends on the terminal" "$(cat "$SIM/focused")|$(calls workspace)" "11|workspace 4;"
+check "nothing moved" "$(calls move)" ""
+check "focus ends on the terminal" "$(cat "$SIM/focused")" "11"
 check "no changes pushed into a terminal already open" "$(cat "$SIM/nvim" 2>/dev/null)" ""
 
-echo "2. a session in a hub worktree: a new terminal in the first free slot, with the changes listed"
+echo "2. a session in a hub worktree: a new terminal beside the session's window, with the changes listed"
 desktop
 echo "https://agentcloud.internalmeta.com/$S4" > "$SIM/url"
 echo "ok CCO-wt-foo 7123 /home/mkarrmann/wt/foo" > "$SIM/ensure"
 nvs_open
 check "exit" "$?" "0"
 check "terminal opened on the hub's tunnel" "$(calls ghostty)" "ghostty CCO-wt-foo | nvs --port 30123 CCO-wt-foo;"
-check "it and the session's window in slot 9, the terminal focused" "$(ws_of 14) $(ws_of 10) $(cat "$SIM/focused")" "9 9 14"
+check "it is in the session's window's workspace, focused; that window stays" "$(ws_of 14) $(ws_of 10) $(cat "$SIM/focused")" "1 1 14"
+check "only the new terminal moved" "$(calls move)" "move 14 1;"
 check "changes listed in that nvim" "$(head -n 1 "$SIM/nvim")" "localhost:30123"
 expr="$(sed -n 2p "$SIM/nvim")"
 check "for the session's folder" \
   "$(printf '%s' "$expr" | sed -E "s/.*\\['[^']*', '([^']*)'.*/\\1/" | base64 -d)" "/home/mkarrmann/wt/foo"
 
-echo "3. a session on an OnDemand: one window, the connection and the editor, focused in its slot"
+echo "3. a session on an OnDemand: one window, the connection and the editor, beside the session's window"
 desktop
-rm -f "$STATE/slots.tsv"
+rm -f "$STATE/terminals.tsv"
 echo "https://agentcloud.internalmeta.com/$S2" > "$SIM/url"
 nvs_open
 check "exit" "$?" "0"
 check "one window, no tunnel window" "$(calls ghostty | sed -E 's/ [A-Za-z0-9+\/=]+;$/ B64;/')" \
   "ghostty devvm9392: /data/repos/fbsource | nvs-remote $OD /data/repos/fbsource devvm9392 B64;"
 check "the title it carries" "$(calls ghostty | sed -E 's/.* ([A-Za-z0-9+\/=]+);$/\1/' | base64 -d)" "Metamate: On the OD"
-check "it and the session's window in slot 9, the terminal focused" "$(ws_of 14) $(ws_of 10) $(cat "$SIM/focused")" "9 9 14"
-check "slot recorded" "$(cat "$STATE/slots.tsv")" "$(printf '9\t%s\t/data/repos/fbsource\t14\t10' "$OD")"
+check "it is in the session's window's workspace, focused" "$(ws_of 14) $(ws_of 10) $(cat "$SIM/focused")" "1 1 14"
+check "recorded with its session's window" "$(cat "$STATE/terminals.tsv")" "$(printf '%s\t/data/repos/fbsource\t14\t10' "$OD")"
 
-echo "4. the same session again: its terminal is focused, nothing opened"
-"$JQ" 'map(if .["window-id"] == 10 then .workspace = "1" else . end)' "$SIM/windows.json" > "$SIM/w" && mv "$SIM/w" "$SIM/windows.json"
+echo "4. the same session again: its terminal is focused, nothing opened or moved"
 echo 10 > "$SIM/focused"
 : > "$SIM/calls"
 nvs_open
 check "exit" "$?" "0"
 check "no new window" "$(calls ghostty)" ""
-check "the session's window back in slot 9, the terminal focused" "$(ws_of 10) $(cat "$SIM/focused")" "9 14"
+check "nothing moved, the terminal focused" "$(calls move)|$(cat "$SIM/focused")" "|14"
 
 echo "5. pressed in that terminal: back to its session's window"
 echo 14 > "$SIM/focused"
@@ -182,7 +182,6 @@ check "exit" "$?" "0"
 check "the session's window focused" "$(cat "$SIM/focused")|$(calls 'ghostty|move')" "10|"
 
 echo "6. focus taken back by the session's window is taken again"
-"$JQ" 'map(if .["window-id"] == 10 then .workspace = "1" else . end)' "$SIM/windows.json" > "$SIM/w" && mv "$SIM/w" "$SIM/windows.json"
 echo 10 > "$SIM/focused"
 echo 10 > "$SIM/steal"
 : > "$SIM/calls"
@@ -242,7 +241,7 @@ echo "https://agentcloud.internalmeta.com/$S1" > "$SIM/url"
 echo "ok CCO-checkout2 7123 /home/mkarrmann/checkout2" > "$SIM/ensure"
 nvs_open
 check "exit" "$?" "0"
-check "its window joins the checkout's workspace" "$(ws_of 13)" "4"
+check "its terminal focused" "$(cat "$SIM/focused")" "11"
 
 echo "10c. a focused Metamate window whose URL cannot be read is refused with a reason"
 desktop
@@ -251,16 +250,14 @@ nvs_open
 check "exit" "$?" "1"
 check "message" "$(calls say)" "say Could not read the focused window's URL; two Metamate windows in one workspace look alike to chrome-window-url.;"
 
-echo "11. a slot whose workspace emptied is given to the next workspace"
+echo "11. a session window elsewhere gets its new terminal there"
 desktop
-printf '9\thostx\t/a\t90\t91\nA\thostx\t/b\t92\t93\nB\thostx\t/c\t94\t95\n' > "$STATE/slots.tsv"
-"$JQ" '. + [{"window-id": 20, "app-bundle-id": "x", "app-name": "x", "workspace": "9", "window-title": "x"},
-            {"window-id": 21, "app-bundle-id": "x", "app-name": "x", "workspace": "B", "window-title": "x"}]' \
-  "$SIM/windows.json" > "$SIM/w" && mv "$SIM/w" "$SIM/windows.json"
+"$JQ" 'map(if .["window-id"] == 10 then .workspace = "7" else . end)' "$SIM/windows.json" > "$SIM/w" && mv "$SIM/w" "$SIM/windows.json"
+rm -f "$STATE/terminals.tsv"
 echo "https://agentcloud.internalmeta.com/$S2" > "$SIM/url"
 nvs_open
 check "exit" "$?" "0"
-check "took slot A" "$(cut -f1-3 "$STATE/slots.tsv" | sort | tr '\t\n' ' ;')" "9 hostx /a;A $OD /data/repos/fbsource;B hostx /c;"
+check "the new terminal is in workspace 7 with it" "$(ws_of 14) $(ws_of 10)" "7 7"
 
 if (( fails )); then
   echo "nvs-open tests: $fails failure(s)"

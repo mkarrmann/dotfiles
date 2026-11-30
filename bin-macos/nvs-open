@@ -24,16 +24,15 @@
 #      - On any other machine (an OnDemand), one Ghostty window that is the
 #        connection and the editor at once (bin-macos/nvs-remote): Duo shows
 #        in it, and it attaches once through.
-#   4. Puts that terminal and the session's window in the workspace's slot (a
-#      hub checkout's own AeroSpace workspace from bin-macos/workspaces, else
-#      one of DYNAMIC_SLOTS, held while it has windows) and focuses the
-#      terminal. A terminal already open is focused; nothing is opened twice.
+#   4. Opens a new terminal in the workspace the session's window is in, and
+#      focuses it. A terminal already open is focused where it is. No window is
+#      moved and no workspace made.
 #   5. A new terminal starts with what the session changed (its draft commits
 #      and uncommitted edits) in nvim's quickfix list
 #      (nvim/lua/lib/session-changes.lua).
 #
 # One run at a time: a press while one runs is ignored. State and log:
-# ~/.local/state/nvs-open/{slots.tsv,log}.
+# ~/.local/state/nvs-open/{terminals.tsv,log}.
 set -euo pipefail
 
 # Appended: AeroSpace runs this with a bare PATH, and a caller's own comes first.
@@ -41,12 +40,10 @@ PATH="$PATH:$HOME/bin:/opt/homebrew/bin:/usr/local/bin"
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 STATE_DIR="${NVS_OPEN_STATE_DIR:-$HOME/.local/state/nvs-open}"
-# slot <TAB> host <TAB> path <TAB> terminal window id <TAB> Metamate window id
-SLOTS_FILE="$STATE_DIR/slots.tsv"
+# host <TAB> path <TAB> terminal window id <TAB> Metamate window id
+TERMINALS_FILE="$STATE_DIR/terminals.tsv"
 LOG_FILE="$STATE_DIR/log"
 LOCK_DIR="$STATE_DIR/run.lock"
-DYNAMIC_SLOTS="${NVS_OPEN_DYNAMIC_SLOTS:-9 A B}"
-OVERFLOW_WORKSPACE="Z"
 METAMATE_ORIGIN="https://agentcloud.internalmeta.com/"
 CHROME_BUNDLE="com.google.Chrome"
 # Chrome's installed apps: com.google.Chrome.app.<app id>.
@@ -54,7 +51,7 @@ CHROME_APP_BUNDLE_PREFIX="com.google.Chrome.app."
 GHOSTTY_BUNDLE="com.mitchellh.ghostty"
 
 mkdir -p "$STATE_DIR"
-touch "$SLOTS_FILE"
+touch "$TERMINALS_FILE"
 if [[ -z "${NVS_OPEN_NO_LOG:-}" ]]; then
   exec >>"$LOG_FILE" 2>&1
 fi
@@ -108,18 +105,18 @@ window_exists() {
   [[ -n "$1" ]] && aerospace list-windows --all --format '%{window-id}' 2>/dev/null | grep -qx "$1"
 }
 
-# The slots.tsv row of a terminal window, or of a (host, path).
-row_of_window() { awk -F'\t' -v w="$1" '$4 == w { print; exit }' "$SLOTS_FILE"; }
-row_of_place() { awk -F'\t' -v h="$1" -v p="$2" '$2 == h && $3 == p { print; exit }' "$SLOTS_FILE"; }
-drop_rows() { # COLUMN VALUE
-  awk -F'\t' -v c="$1" -v v="$2" '$c != v' "$SLOTS_FILE" > "$SLOTS_FILE.tmp" && mv "$SLOTS_FILE.tmp" "$SLOTS_FILE"
-}
+# The terminals.tsv row of a terminal window, or of a (host, path).
+row_of_window() { awk -F'\t' -v w="$1" '$3 == w { print; exit }' "$TERMINALS_FILE"; }
+row_of_place() { awk -F'\t' -v h="$1" -v p="$2" '$1 == h && $2 == p { print; exit }' "$TERMINALS_FILE"; }
 
 # ── 1. The session, and the window it is in ───────────────────────────
 
-focused="$(aerospace list-windows --focused --format '%{window-id}|%{app-bundle-id}' 2>/dev/null || true)"
+focused="$(aerospace list-windows --focused --format '%{window-id}|%{app-bundle-id}|%{workspace}' 2>/dev/null || true)"
 focused_wid="${focused%%|*}"
-focused_bundle="${focused#*|}"
+focused_rest="${focused#*|}"
+focused_bundle="${focused_rest%%|*}"
+# Where a new terminal goes: beside the session's window, or wherever you are.
+target_ws="${focused_rest#*|}"
 session_wid=""
 
 if [[ -z "$session_id" && -z "$host" ]]; then
@@ -130,7 +127,7 @@ if [[ -z "$session_id" && -z "$host" ]]; then
       # A terminal this opened: back to its session's window.
       row="$(row_of_window "$focused_wid")"
       [[ -n "$row" ]] || die "Focus a Metamate session's window first."
-      meta_wid="$(cut -f5 <<< "$row")"
+      meta_wid="$(cut -f4 <<< "$row")"
       window_exists "$meta_wid" || die "This terminal's Metamate window is gone."
       aerospace focus --window-id "$meta_wid" || true
       exit 0
@@ -214,8 +211,7 @@ b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
 # ── 3. The workspace's terminal ───────────────────────────────────────
 
 row="$(row_of_place "$host" "$path")"
-slot="$(cut -f1 <<< "$row")"
-nvim_wid="$(cut -f4 <<< "$row")"
+nvim_wid="$(cut -f3 <<< "$row")"
 window_exists "$nvim_wid" || nvim_wid=""
 new_terminal=false
 local_port=""
@@ -242,7 +238,6 @@ if [[ -z "$nvim_wid" ]]; then
     read -r _ok session port root <<< "$reply"
     local_port=$((base + port - 7000))
     echo "nvim: $session on $host:$port (localhost:$local_port), root $root"
-    [[ -n "$slot" ]] || slot="$(jq -r --arg s "$session" '[.workspaces[] | select(.nvsSession == $s) | .workspace][0] // empty' <<< "$workspaces_json")"
     nvim_wid="$(ghostty_window_with_title "^$(re_escape "$session")( |$)")"
     if [[ -z "$nvim_wid" ]]; then
       nvim_wid="$(new_ghostty_window "$session" "nvs --port $local_port $session")" ||
@@ -257,37 +252,20 @@ if [[ -z "$nvim_wid" ]]; then
   fi
 fi
 
-# ── 4. Its slot ───────────────────────────────────────────────────────
+# ── 4. Focus it ───────────────────────────────────────────────────────
 
-if [[ -z "$slot" ]]; then
-  # A slot is held while it has windows; an empty one is free again.
-  for candidate in $DYNAMIC_SLOTS; do
-    if awk -F'\t' -v c="$candidate" '$1 == c { found = 1 } END { exit !found }' "$SLOTS_FILE"; then
-      [[ "$(aerospace list-windows --workspace "$candidate" --count 2>/dev/null || echo 1)" == 0 ]] || continue
-      drop_rows 1 "$candidate"
-    fi
-    slot="$candidate"
-    break
-  done
-fi
-if [[ -z "$slot" ]]; then
-  slot="$OVERFLOW_WORKSPACE"
-  notify "Every slot ($DYNAMIC_SLOTS) is in use; this one is on $OVERFLOW_WORKSPACE."
-fi
-echo "slot: $slot"
+meta_wid="${session_wid:-$(cut -f4 <<< "$row")}"
+awk -F'\t' -v h="$host" -v p="$path" '!($1 == h && $2 == p)' "$TERMINALS_FILE" > "$TERMINALS_FILE.tmp" &&
+  mv "$TERMINALS_FILE.tmp" "$TERMINALS_FILE"
+printf '%s\t%s\t%s\t%s\n' "$host" "$path" "$nvim_wid" "$meta_wid" >> "$TERMINALS_FILE"
 
-meta_wid="${session_wid:-$(cut -f5 <<< "$row")}"
-awk -F'\t' -v h="$host" -v p="$path" '!($2 == h && $3 == p)' "$SLOTS_FILE" > "$SLOTS_FILE.tmp" && mv "$SLOTS_FILE.tmp" "$SLOTS_FILE"
-printf '%s\t%s\t%s\t%s\t%s\n' "$slot" "$host" "$path" "$nvim_wid" "$meta_wid" >> "$SLOTS_FILE"
-
-aerospace move-node-to-workspace --window-id "$nvim_wid" "$slot" >/dev/null 2>&1 || true
-[[ -z "$session_wid" ]] || aerospace move-node-to-workspace --window-id "$session_wid" "$slot" >/dev/null 2>&1 || true
-if [[ "$slot" != "$OVERFLOW_WORKSPACE" ]]; then
-  arrange-workspaces --force "$slot" >/dev/null 2>&1 || true
+if [[ "$new_terminal" == true && -n "$target_ws" ]]; then
+  echo "new terminal $nvim_wid in workspace $target_ws"
+  aerospace move-node-to-workspace --window-id "$nvim_wid" "$target_ws" >/dev/null 2>&1 || true
+  arrange-workspaces --force "$target_ws" >/dev/null 2>&1 || true
 fi
-aerospace workspace "$slot" >/dev/null 2>&1 || true
 aerospace focus --window-id "$nvim_wid" || true
-# Moving a Chrome app window can hand focus back to it a moment later.
+# Arranging can hand focus to another window a moment later.
 sleep "${NVS_OPEN_REFOCUS_DELAY:-0.4}"
 [[ "$(aerospace list-windows --focused --format '%{window-id}' 2>/dev/null)" == "$nvim_wid" ]] ||
   aerospace focus --window-id "$nvim_wid" || true
