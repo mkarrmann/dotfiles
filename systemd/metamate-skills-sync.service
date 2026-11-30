@@ -1,0 +1,13 @@
+# One run of bin/metamate-skills-sync (see metamate-skills-sync.timer). A run
+# with nothing changed hashes the skill files and calls nothing.
+
+[Unit]
+Description=Sync dotfiles skills into Metamate 3
+ConditionFileIsExecutable=%h/dotfiles/bin/metamate-skills-sync
+
+[Service]
+Type=oneshot
+# The primary hub only (omnigent_config/topology.env).
+ExecCondition=/bin/sh -c '[ "$(hostname -f)" = "$(%h/dotfiles/bin/omnigent-server-url --primary)" ]'
+ExecStart=%h/dotfiles/bin/metamate-skills-sync
+Environment=PATH=%h/bin:/usr/local/bin:/usr/bin:/bin

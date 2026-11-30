@@ -1155,7 +1155,7 @@ if [[ "$DOTFILES_PROFILE" == work && "$DOTFILES_SCOPE" == full && "$(uname -s)" 
     # Timer activation owns this oneshot; starting it during every dotfiles
     # reconciliation would create an unnecessary extra archive.
     case "$unit_name" in
-      omnigent-server.service|omnigent-prodnet.service|omnigent-client-proxy.service|omnigent-google-chat.service|omnigent-watcher.service|omnigent-snapshot.service|omnigent-hub-reconcile.service|omnigent-logrotate.service)
+      omnigent-server.service|omnigent-prodnet.service|omnigent-client-proxy.service|omnigent-google-chat.service|omnigent-watcher.service|omnigent-snapshot.service|omnigent-hub-reconcile.service|omnigent-logrotate.service|metamate-skills-sync.service)
         continue
         ;;
     esac
@@ -1175,6 +1175,10 @@ if [[ "$DOTFILES_PROFILE" == work && "$DOTFILES_SCOPE" == full && "$(uname -s)" 
   # runs on its own schedule and is triggered eagerly by init.sh.
   systemctl --user enable --now omnigent-hub-reconcile.timer 2>/dev/null \
     || echo "WARNING: failed to enable omnigent-hub-reconcile.timer" >&2
+
+  # Dotfiles skills into Metamate 3; the service itself runs on the primary hub only.
+  systemctl --user enable --now metamate-skills-sync.timer 2>/dev/null \
+    || echo "WARNING: failed to enable metamate-skills-sync.timer" >&2
 
   # Log rotation runs everywhere, not just on the hub: systemd never rotates a
   # StandardOutput=append: file, and a demoted hub keeps whatever it had.

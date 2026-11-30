@@ -1,0 +1,16 @@
+# Keeps Metamate 3's skills in step with agent_config/skills: a skill added,
+# edited or removed in dotfiles reaches Metamate within 15 minutes. Enabled by
+# sync.sh on every full work Linux machine; the service runs only on the primary
+# hub, so one machine owns the catalog copies.
+
+[Unit]
+Description=Sync dotfiles skills into Metamate 3 every 15 minutes
+
+[Timer]
+OnBootSec=5m
+OnUnitActiveSec=15m
+Persistent=true
+Unit=metamate-skills-sync.service
+
+[Install]
+WantedBy=timers.target

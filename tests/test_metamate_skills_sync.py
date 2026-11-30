@@ -39,6 +39,26 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(sync.plan(["a"], {"a": "h"}, {"a": sync.Entry("a", "h", "r")}), [])
 
 
+class AllSkillsTest(unittest.TestCase):
+    def test_top_level_and_vendored_skills_by_name(self):
+        d = Path(tempfile.mkdtemp())
+        for rel in ("mine", "meta-powertools-vendored/vendored"):
+            (d / rel).mkdir(parents=True)
+            (d / rel / "SKILL.md").write_text("---\nname: x\n---\n")
+        (d / "not-a-skill").mkdir()
+        self.assertEqual(
+            sync.all_skills(d), {"mine": d / "mine", "vendored": d / "meta-powertools-vendored/vendored"}
+        )
+
+    def test_a_name_used_twice_stops_the_sync(self):
+        d = Path(tempfile.mkdtemp())
+        for rel in ("dup", "meta-powertools-vendored/dup"):
+            (d / rel).mkdir(parents=True)
+            (d / rel / "SKILL.md").write_text("---\nname: x\n---\n")
+        with self.assertRaises(SystemExit):
+            sync.all_skills(d)
+
+
 class FilesTest(unittest.TestCase):
     def test_skill_files_skip_dot_and_cache_dirs_and_name_follows_alias(self):
         d = Path(tempfile.mkdtemp())
@@ -49,11 +69,17 @@ class FilesTest(unittest.TestCase):
         (d / ".rumdl_cache" / "CACHEDIR.TAG").write_text("x")
         (d / "__pycache__").mkdir()
         (d / "__pycache__" / "m.pyc").write_text("x")
+        (d / "scripts" / "tool.py").write_text("print(1)\n")
+        (d / "references").mkdir()
+        (d / "references" / "notes.md").write_text("x")
+        (d / "evals").mkdir()
+        (d / "evals" / "cases.yaml").write_text("x")
         files = sync.skill_files(d)
-        self.assertEqual([f["path"] for f in files], ["SKILL.md", "scripts/run.sh"])
+        # Only what the catalog can store: no shell script, no evals.
+        self.assertEqual([f["path"] for f in files], ["SKILL.md", "references/notes.md", "scripts/tool.py"])
         renamed = sync.with_name(files, "mk-show-in-nvim")
         self.assertIn("name: mk-show-in-nvim\n", renamed[0]["content"])
-        self.assertEqual(renamed[1], files[1])
+        self.assertEqual(renamed[1:], files[1:])
 
 
 if __name__ == "__main__":
