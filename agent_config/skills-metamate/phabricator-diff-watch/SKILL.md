@@ -49,7 +49,8 @@ skill:` line printed above this body:
 python3 <base-dir>/scripts/diff_watch.py subscribe D123 D124 D125
 ```
 
-Name every diff of the stack, read from your own `jf submit` output. If the
+Run it from any directory. Name every diff of the stack, read from your own
+`jf submit` output. If the
 file is not at that path on the node, write the skill's files there first:
 
 ```bash
@@ -61,7 +62,8 @@ outlive the watch passes its parent's: `--session=<parent session id>`.
 
 `subscribe` prints each diff's current CI state and how many unresolved
 comments and AI findings it has. Those are the baseline and wake nothing, so
-handle them now. Subscribing again is a no-op (the names are fixed per session
+handle them now: a `FAILED` or `WARNING` CI state means read the signals
+(below) and fix what is actionable. Subscribing again is a no-op (the names are fixed per session
 and diff); a diff already committed or abandoned is skipped. A `FAILED` line
 means that diff is not watched: fix the cause and subscribe it again.
 
@@ -82,7 +84,10 @@ devserver. One draft, one run of each kind, so treat the timings as samples.
 
 No periodic check reads these watches: `create` reports that periodic checks
 have not reached them, and Metamate removed its own polling. So nothing is
-read on a clock. Each watch wakes separately, so one CI event can bring two
+read on a clock. Do not add the fallback timer that the generic Signals advice
+suggests for that case: CI's own events were verified to wake these watches
+(table above), and a timer would only re-read the diff on a clock at the cost
+of a model turn each time. Each watch wakes separately, so one CI event can bring two
 wakes, one per watch.
 
 ## When a wake arrives

@@ -254,7 +254,7 @@ def unsubscribe(session: str, diffs: Sequence[str], everything: bool) -> int:
             print(f"{diff}: not watched")
     errors = delete(name for diff in chosen for name, _ in watches[diff])
     for diff in chosen:
-        print(f"{diff}: unsubscribed")
+        print(f"{diff}: unsubscribed ({', '.join(sub_id for _, sub_id in watches[diff])})")
     for error in errors:
         print(f"FAILED: {error}")
     return 1 if errors else 0
