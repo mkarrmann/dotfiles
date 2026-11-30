@@ -86,6 +86,10 @@ ARRANGE_RETRY_SLEEP="${ARRANGE_RETRY_SLEEP:-1}"
 FORCE=false
 ENSURE_WINDOWS=false
 SPLITS_ONLY=false
+INSERT=false
+PENDING=false
+# Workspaces --insert could not fix in place, rebuilt on their next visit.
+PENDING_DIR="$MARKER_DIR/pending"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ARRANGE_WS11="$SCRIPT_DIR/arrange-ws11"
 
@@ -94,12 +98,18 @@ while [[ $# -gt 0 ]]; do
     --force|-f) FORCE=true; shift ;;
     --ensure-windows) ENSURE_WINDOWS=true; shift ;;
     --splits) SPLITS_ONLY=true; shift ;;
+    --insert) INSERT=true; shift ;;
+    --pending) PENDING=true; shift ;;
     -h|--help)
-      echo "Usage: arrange-workspaces [--force|--splits] [--ensure-windows] [workspace ...]"
+      echo "Usage: arrange-workspaces [--force|--splits|--insert|--pending] [--ensure-windows] [workspace ...]"
       echo "  --force           rebuild standard workspaces even when their marker matches"
       echo "  --ensure-windows  allow specialized arrangers to provision missing windows"
       echo "  --splits          only reset sidebar | accordion splits that are off (after a"
       echo "                    monitor change), leaving trees and window sets alone"
+      echo "  --insert          fit windows just added to each workspace into its layout"
+      echo "                    without focusing anything or showing the workspace; one"
+      echo "                    it cannot fix that way is rebuilt on its next visit"
+      echo "  --pending         rebuild the given (focused) workspace if --insert left it"
       exit 0
       ;;
     -*) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -141,6 +151,14 @@ release_arrangement_lock() {
   rm -f "$ARRANGEMENT_LOCK_DIR/pid"
   rmdir "$ARRANGEMENT_LOCK_DIR" 2>/dev/null || true
 }
+
+# --pending runs on every workspace change (aerospace.toml): a workspace with
+# nothing pending costs one file test and no lock.
+if [[ "$PENDING" == true ]]; then
+  [[ $# -eq 1 && -f "$PENDING_DIR/$1" ]] || exit 0
+  rm -f "$PENDING_DIR/$1"
+  FORCE=true
+fi
 
 acquire_arrangement_lock || exit 1
 
@@ -908,6 +926,58 @@ check_splits() {
     | @tsv' "$@" <<< "$listing")
 }
 
+# insert_into_workspace WS -- fit windows just added to WS into its layout with
+# commands that take a window id, so no focus moves and WS is never shown:
+# Omnigent's overlays go to Z, and a window that landed as a root tile beside a
+# sidebar | accordion tree (where AeroSpace puts a window moved onto a
+# workspace, rightmost) steps left into the accordion. A tree still out of
+# shape is left for a full pass on WS's next visit (--pending), not rebuilt now,
+# which would show WS.
+insert_into_workspace() {
+  local ws="$1" fmt windows wid shaped
+  fmt='%{window-id}%{app-name}%{window-title}%{window-parent-container-layout}%{workspace-root-container-layout}'
+  windows=$(aerospace list-windows --workspace "$ws" --json --format "$fmt" 2>/dev/null) || return 1
+  for wid in $(jq -r --arg pat "$NON_LAYOUT_TITLE_PATTERN" \
+      '.[] | select((.["window-title"] // "") | test($pat)) | .["window-id"]' <<< "$windows"); do
+    aerospace move-node-to-workspace --window-id "$wid" Z 2>/dev/null || true
+  done
+  windows=$(aerospace list-windows --workspace "$ws" --json --format "$fmt" 2>/dev/null) || return 1
+  if jq -e --arg pat "$SIDEBAR_TITLE_PATTERN" 'any(.[]; (.["window-title"] // "") | test($pat))
+      and any(.[]; .["window-parent-container-layout"] == "v_accordion")' <<< "$windows" >/dev/null; then
+    for wid in $(jq -r --arg pat "$SIDEBAR_TITLE_PATTERN" '.[]
+        | select(((.["window-title"] // "") | test($pat) | not) and .["window-parent-container-layout"] == "h_tiles")
+        | .["window-id"]' <<< "$windows"); do
+      echo "  [$ws] inserting $wid into the accordion"
+      aerospace move --window-id "$wid" left 2>/dev/null || true
+    done
+    windows=$(aerospace list-windows --workspace "$ws" --json --format "$fmt" 2>/dev/null) || return 1
+  fi
+  # The shapes a full pass builds: sidebar | accordion, or one flat accordion.
+  shaped=$(jq -r --arg pat "$SIDEBAR_TITLE_PATTERN" --arg skip "$NON_LAYOUT_TITLE_PATTERN" '
+    def title: .["window-title"] // "";
+    [ .[] | select(title | test($skip) | not) ] as $w
+    | [ $w[] | select(title | test($pat)) ] as $side
+    | [ $w[] | select(title | test($pat) | not) ] as $acc
+    | if ($w | length) == 0 then true
+      elif ($side | length) > 0 then
+        all($w[]; .["workspace-root-container-layout"] == "h_tiles") and
+        all($side[]; .["window-parent-container-layout"] == "h_tiles") and
+        all($acc[]; .["window-parent-container-layout"] == "v_accordion")
+      else
+        all($w[]; (.["workspace-root-container-layout"] | test("accordion")) and
+          .["window-parent-container-layout"] == .["workspace-root-container-layout"])
+      end' <<< "$windows")
+  if [[ "$shaped" == true ]]; then
+    workspace_fingerprint "$windows" > "$MARKER_DIR/ws-$ws"
+    rm -f "$PENDING_DIR/$ws"
+    echo "  [$ws] in shape"
+  else
+    mkdir -p "$PENDING_DIR"
+    touch "$PENDING_DIR/$ws"
+    echo "  [$ws] out of shape; rebuilt on its next visit"
+  fi
+}
+
 # ── Main ──────────────────────────────────────────────────────────────
 
 # Accept workspace list as args, or default to all non-empty workspaces.
@@ -932,6 +1002,14 @@ if [[ "$SPLITS_ONLY" == true ]]; then
     echo "ERROR: could not list windows to check the splits" >&2
     exit 1
   }
+  exit 0
+fi
+
+if [[ "$INSERT" == true ]]; then
+  for ws in ${workspaces[@]+"${workspaces[@]}"}; do
+    case "$ws" in 11|Z) continue ;; esac
+    insert_into_workspace "$ws" || echo "  [$ws] could not be listed" >&2
+  done
   exit 0
 fi
 

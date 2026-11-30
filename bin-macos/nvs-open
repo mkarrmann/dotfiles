@@ -262,7 +262,7 @@ printf '%s\t%s\t%s\t%s\n' "$host" "$path" "$nvim_wid" "$meta_wid" >> "$TERMINALS
 if [[ "$new_terminal" == true && -n "$target_ws" ]]; then
   echo "new terminal $nvim_wid in workspace $target_ws"
   aerospace move-node-to-workspace --window-id "$nvim_wid" "$target_ws" >/dev/null 2>&1 || true
-  arrange-workspaces --force "$target_ws" >/dev/null 2>&1 || true
+  arrange-workspaces --insert "$target_ws" >/dev/null 2>&1 || true
 fi
 aerospace focus --window-id "$nvim_wid" || true
 # Arranging can hand focus to another window a moment later.

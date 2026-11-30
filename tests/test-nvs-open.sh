@@ -149,6 +149,7 @@ check "exit" "$?" "0"
 check "terminal opened on the hub's tunnel" "$(calls ghostty)" "ghostty CCO-wt-foo | nvs --port 30123 CCO-wt-foo;"
 check "it is in the session's window's workspace, focused; that window stays" "$(ws_of 14) $(ws_of 10) $(cat "$SIM/focused")" "1 1 14"
 check "only the new terminal moved" "$(calls move)" "move 14 1;"
+check "fitted in without a rebuild" "$(calls arrange)" "arrange --insert 1;"
 check "changes listed in that nvim" "$(head -n 1 "$SIM/nvim")" "localhost:30123"
 expr="$(sed -n 2p "$SIM/nvim")"
 check "for the session's folder" \

@@ -201,3 +201,60 @@ grep -Eq '^resize ' "$FAKE/forced/calls" \
   || { echo "--force did not re-enforce the layout of an unchanged workspace" >&2; exit 1; }
 
 echo "arrange-workspaces tests passed"
+
+# ── --insert fits new windows in without showing the workspace ───────
+# Workspace 5: sidebar 50, accordion 51; 52 just moved in, a root tile beside
+# them, and 53 an Omnigent overlay. The stub's tree follows the moves it gets;
+# with BROKEN set, 51 is a root tile too and no move can fix that.
+INS="$TMP/insert"
+mkdir -p "$INS/bin" "$INS/state"
+cat > "$INS/bin/aerospace" <<'EOF2'
+#!/usr/bin/env bash
+echo "$*" >> "$INS_STATE/calls"
+parent() { # WID -> its parent layout now
+  case "$1" in
+    50) echo h_tiles ;;
+    51) [[ -n "${BROKEN:-}" ]] && echo h_tiles || echo v_accordion ;;
+    52) [[ -e "$INS_STATE/moved-52" ]] && echo v_accordion || echo h_tiles ;;
+  esac
+}
+case "$1" in
+  list-windows)
+    if [[ "$*" == *--focused* ]]; then echo "1|9"; exit 0; fi
+    printf '['
+    sep=""
+    for w in 50 51 52 53; do
+      [[ $w == 53 && -e "$INS_STATE/evicted-53" ]] && continue
+      case $w in 50) t="ws — Orchest [x]" ;; 53) t="Omnigent Update" ;; *) t="w$w" ;; esac
+      p="$(parent $w)"; [[ $w == 53 ]] && p=h_tiles
+      printf '%s{"window-id":%s,"app-name":"A","window-title":"%s","window-parent-container-layout":"%s","workspace-root-container-layout":"h_tiles"}' "$sep" "$w" "$t" "$p"
+      sep=","
+    done
+    printf ']' ;;
+  move) [[ "$*" == "move --window-id 52 left" ]] && touch "$INS_STATE/moved-52" ;;
+  move-node-to-workspace) [[ "$*" == "move-node-to-workspace --window-id 53 Z" ]] && touch "$INS_STATE/evicted-53" ;;
+esac
+EOF2
+chmod +x "$INS/bin/aerospace"
+run_insert() {
+  INS_STATE="$INS/state" ARRANGEMENT_LOCK_DIR="$INS/lock" ARRANGE_MARKER_DIR="$INS/markers" \
+    PATH="$INS/bin:/usr/bin:/bin:/sbin:/opt/homebrew/bin:/usr/local/bin" /bin/bash "$ROOT/bin-macos/arrange-workspaces" "$@"
+}
+run_insert --insert 5 >/dev/null
+grep -Fqx "move --window-id 52 left" "$INS/state/calls" || { echo "--insert did not step the new window into the accordion" >&2; exit 1; }
+grep -Fqx "move-node-to-workspace --window-id 53 Z" "$INS/state/calls" || { echo "--insert left the overlay" >&2; exit 1; }
+if grep -Eq '^(workspace|focus|flatten-workspace-tree|join-with|layout)( |$)' "$INS/state/calls"; then
+  echo "--insert showed the workspace or moved focus: $(grep -E '^(workspace|focus|flatten|join|layout)' "$INS/state/calls" | head -3)" >&2; exit 1
+fi
+[[ -s "$INS/markers/ws-5" && ! -e "$INS/markers/pending/5" ]] || { echo "--insert did not record workspace 5 as arranged" >&2; exit 1; }
+
+rm -rf "$INS/state" "$INS/markers"; mkdir -p "$INS/state"
+BROKEN=1 run_insert --insert 5 >/dev/null
+[[ -e "$INS/markers/pending/5" ]] || { echo "--insert did not leave an unfixable workspace for its next visit" >&2; exit 1; }
+if grep -Eq '^(workspace|focus) ' "$INS/state/calls"; then echo "--insert showed an unfixable workspace" >&2; exit 1; fi
+
+: > "$INS/state/calls"
+run_insert --pending 7 >/dev/null
+[[ ! -s "$INS/state/calls" ]] || { echo "--pending on a workspace with nothing pending did work" >&2; exit 1; }
+
+echo "arrange-workspaces --insert tests passed"

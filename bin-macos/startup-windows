@@ -2226,10 +2226,12 @@ if [[ "$DEFERRED" == true ]]; then
       ((failures++)) || true
     }
   fi
-  # With no arguments arrange-workspaces would take every workspace.
+  # With no arguments arrange-workspaces would take every workspace. --insert:
+  # this runs when a tunnel connects, while you work, so it fits the new windows
+  # in without showing each workspace; a full rebuild would flip through them.
   if [[ -n "$deferred_workspaces" ]]; then
     # shellcheck disable=SC2086  # one argument per workspace
-    ARRANGE_ATTEMPTS=8 ARRANGE_RETRY_SLEEP=1 arrange-workspaces $deferred_workspaces || {
+    arrange-workspaces --insert $deferred_workspaces || {
       echo "WARNING: arrange-workspaces did not converge" >&2
       ((failures++)) || true
     }

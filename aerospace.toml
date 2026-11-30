@@ -10,8 +10,10 @@ after-startup-command = [
     'exec-and-forget sketchybar',
 ]
 
+# arrange-workspaces --pending rebuilds a workspace that a background
+# arrange-workspaces --insert could not fit new windows into, now that it is shown.
 exec-on-workspace-change = ['/bin/bash', '-c',
-    'sketchybar --trigger aerospace_workspace_change FOCUSED="$AEROSPACE_FOCUSED_WORKSPACE" PREV="$AEROSPACE_PREV_WORKSPACE"'
+    'sketchybar --trigger aerospace_workspace_change FOCUSED="$AEROSPACE_FOCUSED_WORKSPACE" PREV="$AEROSPACE_PREV_WORKSPACE"; (arrange-workspaces --pending "$AEROSPACE_FOCUSED_WORKSPACE" >/dev/null 2>&1 &)'
 ]
 
 # Persistent workspaces: 1-9, A, B, Z (overflow)
