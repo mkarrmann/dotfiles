@@ -289,6 +289,12 @@ link_skills_scoped() {
   while IFS= read -r src; do
     name="$(basename "$src")"
     skill_in_scope "$name" "$scope" || continue
+    # A same-named skill another tool installed here (claude-templates, the
+    # agent marketplace: daiquery) is that tool's to keep current, and this
+    # harness uses it; the other harnesses get ours.
+    if [[ -L "$dst_parent/$name" && "$(readlink "$dst_parent/$name")" != "$SKILLS_SRC/"* ]]; then
+      continue
+    fi
     link_one "$src" "$dst_parent/$name"
   done < <(skill_dirs)
 }

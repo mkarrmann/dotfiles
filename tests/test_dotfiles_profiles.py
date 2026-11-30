@@ -750,6 +750,11 @@ class SyncProfileTest(ProfileFixture):
         # ~/.claude/skills holds every skill; the rest go to ~/.codex/skills and
         # ~/.pi/agent/skills without duplicating the global ones there. A checkout
         # gets no skill links, and loses the ones an older sync.sh made.
+        # Another tool's same-named skill in ~/.claude/skills stays, unreported.
+        foreign = self.home.parent / "templates/vendored-skill"
+        foreign.mkdir(parents=True)
+        (self.home / ".claude/skills").mkdir(parents=True, exist_ok=True)
+        (self.home / ".claude/skills/vendored-skill").symlink_to(foreign)
         stale = self.home / "checkout1/.claude/skills/meta-only-skill"
         stale.parent.mkdir(parents=True)
         stale.symlink_to(meta_skill)
@@ -763,8 +768,10 @@ class SyncProfileTest(ProfileFixture):
         self.assertEqual((self.home / ".agents/skills/common-skill").resolve(), global_skill)
         self.assertFalse((self.home / ".agents/skills/meta-only-skill").exists())
         self.assertFalse((self.home / ".agents/skills/vendored-skill").exists())
-        for name, src in (("common-skill", global_skill), ("meta-only-skill", meta_skill), ("vendored-skill", vendored_skill)):
+        for name, src in (("common-skill", global_skill), ("meta-only-skill", meta_skill)):
             self.assertEqual((self.home / ".claude/skills" / name).resolve(), src)
+        self.assertEqual((self.home / ".claude/skills/vendored-skill").resolve(), foreign)
+        self.assertNotIn("SHADOWED", result.stdout)
         for meta_dir in (self.home / ".codex/skills", self.home / ".pi/agent/skills"):
             self.assertEqual((meta_dir / "meta-only-skill").resolve(), meta_skill)
             self.assertEqual((meta_dir / "vendored-skill").resolve(), vendored_skill)
@@ -782,10 +789,12 @@ class SyncProfileTest(ProfileFixture):
         self.assert_success(self.run_script(self.script))
         self.assertEqual((self.home / ".agents/skills/common-skill").resolve(), global_skill)
         self.assertEqual((self.home / ".pi/agent/AGENTS.md").resolve(), rules)
-        for work_dir in (self.home / ".codex/skills", self.home / ".pi/agent/skills", self.home / ".claude/skills"):
+        for work_dir in (self.home / ".codex/skills", self.home / ".pi/agent/skills"):
             self.assertFalse((work_dir / "meta-only-skill").exists())
             self.assertFalse((work_dir / "vendored-skill").exists())
+        self.assertFalse((self.home / ".claude/skills/meta-only-skill").exists())
         self.assertEqual((self.home / ".claude/skills/common-skill").resolve(), global_skill)
+        self.assertEqual((self.home / ".claude/skills/vendored-skill").resolve(), foreign)
 
     def test_validate_skill_frontmatter_flags_unquoted_colon_in_description(self):
         bad = self.dotfiles / "agent_config/skills/bad-yaml-skill"
