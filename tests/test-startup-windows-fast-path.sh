@@ -92,6 +92,18 @@ STUB
 cat > "$BIN/open" <<'STUB'
 #!/bin/bash
 echo "open $*" >> "$SIM/calls"
+# A Chrome launch lands a window on workspace 1: a standalone one (--app), titled
+# by its page alone, or a browser window.
+if [ "${1:-}" = -na ] && [ "${2:-}" = "Google Chrome" ]; then
+  id=$(( $(cat "$SIM/next-id" 2>/dev/null || echo 9500) + 1 ))
+  echo "$id" > "$SIM/next-id"
+  case "$*" in
+    *--app=*) title="Metamate - Me" ;;
+    *) title="New Tab - Google Chrome - Me" ;;
+  esac
+  printf '%s\t1\tGoogle Chrome\t%s\tv_accordion\th_tiles\n' "$id" "$title" >> "$SIM/windows"
+  exit 0
+fi
 case "${1:-}" in
   omnigent://*)
     echo "$PPID $(cat "$STARTUP_LOCK_DIR/pid" 2>/dev/null) $(stat -f '%i %B' "$STARTUP_LOCK_DIR" 2>/dev/null)" >> "$SIM/deeplinks"
@@ -178,6 +190,12 @@ cat > "$BIN/workspaces" <<'STUB'
 cat "$SIM/workspaces.json"
 STUB
 
+cat > "$BIN/agentcloudctl" <<'STUB'
+#!/bin/bash
+echo "agentcloudctl $*" >> "$SIM/calls"
+cat "$SIM/agentcloud.json"
+STUB
+
 cat > "$BIN/omnigent-server-url" <<'STUB'
 #!/bin/bash
 case "$1" in
@@ -229,6 +247,7 @@ new_desktop() {
         printf '%s\t%s\tOmnigent\tChat %s\tv_accordion\th_tiles\n' "$((6900 + ws))" "$ws" "$ws"
       fi
       printf '%s\t%s\tOrchest\tWorkspace — Orchest [abcd000%s]\th_tiles\th_tiles\n' "$((4280 + ws))" "$ws" "$ws"
+      [ "$ws" = 8 ] || printf '%s\t%s\tGoogle Chrome\tSession %s - Me\tv_accordion\th_tiles\n' "$((4800 + ws))" "$ws" "$ws"
     done
     printf '696\t1\tOmnigent\tMy chat\tv_accordion\th_tiles\n'
     printf '4074\t11\tGoogle Chrome\tCalendar - Google Chrome - Me\th_tiles\tv_tiles\n'
@@ -259,6 +278,12 @@ new_desktop() {
          checkout: "/home/me/checkout\(.[3])", nvsSession: "\(.[1] | ascii_upcase)-checkout\(.[3])",
          t3Url: "http://\(.[1])-checkout\(.[3]).t3.localhost:\(.[4])/", t3Project: "~/checkout\(.[3])"} )],
     tlsPort: "6443"}' > "$sim/workspaces.json"
+  # Workspace 8's newest session is m8; an archived one there is newer.
+  jq -n '[
+    {session_id: "m8-old", attached_nodes: ["devvm20365.cco0.facebook.com"], workspace: "/home/me/checkout4", last_activity_unix_ms: 100, archived_at_unix_ms: null},
+    {session_id: "m8", attached_nodes: ["devvm20365.cco0.facebook.com"], workspace: "/home/me/checkout4/fbsource", last_activity_unix_ms: 200, archived_at_unix_ms: null},
+    {session_id: "m8-archived", attached_nodes: ["devvm20365.cco0.facebook.com"], workspace: "/home/me/checkout4", last_activity_unix_ms: 300, archived_at_unix_ms: 400}]' \
+    > "$sim/agentcloud.json"
 }
 
 # ── 1. The digest ────────────────────────────────────────────────────
@@ -278,7 +303,7 @@ for fn in steady_snapshot steady_windows steady_titles steady_cheap steady_t3 st
   eval "$body"
 done
 eval "$(awk '/^WORKSPACES=\(/{p=1} p{print} /^WORKSPACES=\("\$\{enabled_workspaces\[@\]\}"\)/{exit}' "$STARTUP")"
-eval "$(grep -E '^(CHROME_APP|CHROME_INVALID_TITLE_PATTERN|SWEEP_WORKSPACE|T3_TITLE_PATTERN|T3_ANY_TITLE_PATTERN|OMNIGENT_APP|OMNIGENT_INVALID_TITLE_PATTERN|WS11_WORKSPACE|WS11_CAL_TITLE_RE|WS11_SLACK_TITLE_RE|T3_SERVERS_DIR|T3_LOCAL_HOST|T3_PAIRING_FILL_SECONDS|STEADY_SNAPSHOT_FORMAT)=' "$STARTUP")"
+eval "$(grep -E '^(CHROME_APP|CHROME_INVALID_TITLE_PATTERN|CHROME_BROWSER_TITLE_PATTERN|SWEEP_WORKSPACE|T3_TITLE_PATTERN|T3_ANY_TITLE_PATTERN|OMNIGENT_APP|OMNIGENT_INVALID_TITLE_PATTERN|WS11_WORKSPACE|WS11_CAL_TITLE_RE|WS11_SLACK_TITLE_RE|T3_SERVERS_DIR|T3_LOCAL_HOST|T3_PAIRING_FILL_SECONDS|STEADY_SNAPSHOT_FORMAT)=' "$STARTUP")"
 T3_BROWSER="Brave Browser"
 
 UNIT="$TMP/unit"
@@ -317,8 +342,10 @@ changes "a workspace root layout change" '$2 == 3 { $6 = "v_accordion" } 1'
 changes "a Slack window whose title no longer says Slack" '$1 == 4087 { $4 = "Calendar - Google Chrome - Me" } 1'
 changes "a profile picker on the sweep workspace" '1; END { print 9102, "Z", "Google Chrome", "Who'"'"'s using Chrome?", "v_accordion", "v_accordion" }'
 changes "an Omnigent update overlay" '1; END { print 9103, 1, "Omnigent", "Omnigent Update", "v_accordion", "h_tiles" }'
+changes "a browser window that became a standalone one (a Metamate window)" '$1 == 4093 { $4 = "Session 3 - Me" } 1'
 keeps "a Chrome tab title change" '$1 == 4093 { $4 = "Inbox - Gmail - Google Chrome - Me" } 1'
 keeps "an Omnigent conversation title change" '$1 == 696 { $4 = "● Another chat" } 1'
+keeps "a Metamate window showing another session" '$1 == 4803 { $4 = "Another session - Me" } 1'
 keeps "a Slack unread count" '$1 == 4087 { $4 = "Someone (DM) - Meta - 3 new items - Slack - Google Chrome - Me" } 1'
 keeps "windows on the sweep workspace coming and going" '$1 != 85; END { print 9104, "Z", "Google Chrome", "Old tab - Google Chrome", "v_accordion", "v_accordion" }'
 keeps "window order in AeroSpace's listing" '{ l[NR] = $0 } END { for (i = NR; i >= 1; i--) print l[i] }'
@@ -473,6 +500,10 @@ run_sw > "$DESK/run.out" 2>&1 || true
 check "runs in full" "full" "$(fast_taken "$DESK/run.out")"
 check "reconciling the rows" "yes" "$(grep -q '\[Chrome: ws3\]' "$DESK/run.out" && grep -q '\[T3: ws1\] assigning T3 Code window' "$DESK/run.out" && grep -q '\[Omnigent: ws3\] pinning workspace 3 to ftw-checkout1' "$DESK/run.out" && echo yes || echo no)"
 check "laying out workspaces 1-8 and T" "1" "$(calls 'arrange-workspaces 1 2 3 4 5 6 7 8 T')"
+metamate_windows() { awk -F'\t' '$3 == "Google Chrome" && $4 !~ / - Google Chrome/ { print $2 }' "$SIM/windows" | sort | paste -sd ' ' -; }
+check "keeping workspaces 1-7's Metamate windows and opening one for 8, standalone on its newest session" \
+  "1 2 3 4 5 6 7 8|1|1|1" \
+  "$(metamate_windows)|$(calls '--app=')|$(calls 'open -na Google Chrome --args --profile-directory=Default --app=https://agentcloud.internalmeta.com/m8$')|$(calls 'agentcloudctl list')"
 check "ending clean" "Done." "$(tail -n 1 "$DESK/run.out")"
 check "and recording its digest" "yes" "$([[ -s "$STEADY" ]] && echo yes || echo no)"
 check "leaving no lock behind" "no" "$(exists "$LOCK")"
@@ -616,7 +647,34 @@ group_concurrent() {
   check "with no lock left behind" "no" "$(exists "$LOCK")"
 }
 
-groups=(group_steady group_fallback group_reasons group_warnings group_concurrent)
+group_metamate() {
+  local rc
+  echo "-- Metamate windows in a full run"
+  # Workspace 5 loses its browser window, keeping its Metamate one; 3 gets a
+  # second Metamate window, Z one; 8 loses its own.
+  awk -F'\t' -v OFS='\t' '$1 != 4095 && !($2 == 8 && $3 == "Google Chrome" && $4 !~ / - Google Chrome/)' "$SIM/windows" > "$SIM/w"
+  printf '4900\t3\tGoogle Chrome\tSecond session - Me\tv_accordion\th_tiles\n4901\tZ\tGoogle Chrome\tOld session - Me\tv_accordion\tv_accordion\n' >> "$SIM/w"
+  mv "$SIM/w" "$SIM/windows"
+  fresh_calls
+  rc=0; run_sw > "$DESK/mm.out" 2>&1 || rc=$?
+  check "runs in full and ends clean" "full 0 Done." "$(fast_taken "$DESK/mm.out") $rc $(tail -n 1 "$DESK/mm.out")"
+  check "a workspace whose Metamate window closed gets one" "1 1" \
+    "$(awk -F'\t' '$2 == 8 && $3 == "Google Chrome" && $4 !~ / - Google Chrome/' "$SIM/windows" | wc -l | tr -d ' ') $(calls '--app=https://agentcloud.internalmeta.com/m8$')"
+  check "no other Metamate window opens, and those there stay: two on 3, one on Z" "1|3 3|Z" \
+    "$(calls '--app=')|$(awk -F'\t' '$1 == 4803 || $1 == 4900 { print $2 }' "$SIM/windows" | paste -sd ' ' -)|$(awk -F'\t' '$1 == 4901 { print $2 }' "$SIM/windows")"
+  # The chrome rows fill workspace 5's slot with the next unclaimed browser window
+  # (6's, then 6 takes 7's...), and the last opens one.
+  check "workspace 5's Metamate window is not taken for its Chrome window: it stays, and one browser window opens" "5|1" \
+    "$(awk -F'\t' '$1 == 4805 { print $2 }' "$SIM/windows")|$(calls '--new-window')"
+  check "every workspace 1-8 has one browser window" "1 2 3 4 5 6 7 8" \
+    "$(awk -F'\t' '$3 == "Google Chrome" && $4 ~ / - Google Chrome/ && $2 ~ /^[1-8]$/ { print $2 }' "$SIM/windows" | sort | paste -sd ' ' -)"
+  [[ "$(tail -n 1 "$DESK/mm.out")" == "Done." ]] || { echo "--- run output:"; cat "$DESK/mm.out"; } >&2
+  fresh_calls
+  run_sw > "$DESK/mm2.out" 2>&1 || true
+  check "the next run is fast and opens nothing" "fast 0" "$(fast_taken "$DESK/mm2.out") $(calls 'open -na')"
+}
+
+groups=(group_steady group_fallback group_reasons group_warnings group_concurrent group_metamate)
 for group in "${groups[@]}"; do
   rm -rf "$TMP/$group"
   cp -Rp "$STEADY_DESK" "$TMP/$group"

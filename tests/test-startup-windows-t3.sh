@@ -36,6 +36,7 @@ CHROME_APP="Google Chrome"
 OMNIGENT_APP="Omnigent"
 T3_BROWSER="Brave Browser"
 METAMATE_APP_PATTERN="^Metamate"
+CHROME_BROWSER_TITLE_PATTERN=' - Google Chrome( - |$)'
 T3_BROWSER_PROFILE="Default"
 t3_browser_missing_warned=false
 t3_browser_installed() { :; }

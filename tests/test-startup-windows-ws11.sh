@@ -42,6 +42,7 @@ aerospace() { printf '%s\n' "aerospace $*" >> "$TMP/aerospace.log"; }
 # Globals the extracted functions close over, mirroring the real script.
 CHROME_APP="Google Chrome"
 CHROME_INVALID_TITLE_PATTERN="^Who.s using Chrome\\?$"
+CHROME_BROWSER_TITLE_PATTERN=' - Google Chrome( - |$)'
 WS11_WORKSPACE=11
 WS11_CAL_URL="https://www.internalfb.com/calendar"
 WS11_SLACK_URL="https://app.slack.com/client"
@@ -73,8 +74,8 @@ got=$(find_chrome_by_title '^Who' "$SNAPSHOT")
 
 echo "3. equal titles off workspace 11 resolve to the lowest id, repeatably"
 OFF_WS='[
-  {"window-id":300,"workspace":"Z","app-name":"Google Chrome","window-title":"Calendar - x"},
-  {"window-id":200,"workspace":"Z","app-name":"Google Chrome","window-title":"Calendar - x"}
+  {"window-id":300,"workspace":"Z","app-name":"Google Chrome","window-title":"Calendar - Google Chrome - x"},
+  {"window-id":200,"workspace":"Z","app-name":"Google Chrome","window-title":"Calendar - Google Chrome - x"}
 ]'
 for run in 1 2 3; do
   got=$(find_chrome_by_title "$WS11_CAL_TITLE_RE" "$OFF_WS")

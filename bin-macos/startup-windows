@@ -191,6 +191,9 @@ T3_TOKENLESS_HOSTS="$STARTUP_LOCK_DIR/t3-tokenless-hosts"
 # in a file because its readers run in command substitutions.
 T3_ENV_IDS="$STARTUP_LOCK_DIR/t3-environment-ids"
 WORKSPACES_JSON_CACHE="$STARTUP_LOCK_DIR/workspaces.json"
+# Metamate's sessions, listed once a run, by the first metamate row that opens a
+# window (metamate_sessions).
+METAMATE_SESSIONS_CACHE="$STARTUP_LOCK_DIR/metamate-sessions.json"
 workspaces() {
   [[ "$*" == --json ]] || { command workspaces "$@"; return; }
   if [[ ! -s "$WORKSPACES_JSON_CACHE" ]]; then
@@ -203,7 +206,7 @@ workspaces() {
 # the lock reads all of it.
 cleanup_startup_lock() {
   save_pending_rows || true
-  rm -f "$STARTUP_LOCK_DIR/pid" "$STARTUP_LOCK_DIR/mode" "$STARTUP_LOCK_DIR/t3-client-settings.log" "$T3_WINDOWS_LISTED" "$T3_TOKENLESS_HOSTS" "$T3_ENV_IDS" "$WORKSPACES_JSON_CACHE"
+  rm -f "$STARTUP_LOCK_DIR/pid" "$STARTUP_LOCK_DIR/mode" "$STARTUP_LOCK_DIR/t3-client-settings.log" "$T3_WINDOWS_LISTED" "$T3_TOKENLESS_HOSTS" "$T3_ENV_IDS" "$WORKSPACES_JSON_CACHE" "$METAMATE_SESSIONS_CACHE"
   rmdir "$STARTUP_LOCK_DIR" 2>/dev/null || true
 }
 trap cleanup_startup_lock EXIT
@@ -217,6 +220,8 @@ trap 'exit 143' TERM
 #   chrome:   ws|chrome|title
 #   omnigent: ws|omnigent|title
 #   t3:       ws|t3|title   (a window on its host's T3 Code server, the Mac's for a local workspace, from bin-macos/workspaces)
+#   metamate: ws|metamate|title   (a standalone Chrome window on Metamate: the workspace's newest session
+#             on its host and checkout, from agentcloudctl, else the inbox; one already on ws is kept)
 # title_match is a regex used to find existing windows in AeroSpace.
 # ws is the AeroSpace workspace to place the window in.
 # Multiple entries can share a workspace (accordion layout toggles between them).
@@ -228,6 +233,7 @@ WORKSPACES=(
   "1|chrome|Chrome: ws1"
   "1|omnigent|Omnigent: ws1"
   "1|t3|T3: ws1"
+  "1|metamate|Metamate: ws1"
   # --range: the hubs' fixed local port blocks in bin-macos/nvs-open.
   "T|ghostty|FTW: tunnels|FTW.*tunnels|~|nvs-tunnels devvm36111.ftw0.facebook.com --range 31000 FTW-checkout1:~/checkout1 FTW-checkout2:~/checkout2 FTW-checkout3:~/checkout3"
   "T|ghostty|CCO: tunnels|CCO.*tunnels|~|nvs-tunnels devvm20365.cco0.facebook.com --range 30000 CCO-checkout1:~/checkout1 CCO-checkout2:~/checkout2 CCO-checkout3:~/checkout3 CCO-checkout4:~/checkout4"
@@ -237,24 +243,31 @@ WORKSPACES=(
   "2|ghostty|CCO: checkout1|CCO.*checkout1\\b|~|nvs CCO-checkout1"
   "2|chrome|Chrome: ws2"
   "2|omnigent|Omnigent: ws2"
+  "2|metamate|Metamate: ws2"
   "3|ghostty|FTW: checkout1|FTW.*checkout1\\b|~|nvs FTW-checkout1"
   "3|chrome|Chrome: ws3"
   "3|omnigent|Omnigent: ws3"
+  "3|metamate|Metamate: ws3"
   "4|ghostty|CCO: checkout2|CCO.*checkout2\\b|~|nvs CCO-checkout2"
   "4|chrome|Chrome: ws4"
   "4|omnigent|Omnigent: ws4"
+  "4|metamate|Metamate: ws4"
   "5|ghostty|FTW: checkout2|FTW.*checkout2\\b|~|nvs FTW-checkout2"
   "5|chrome|Chrome: ws5"
   "5|omnigent|Omnigent: ws5"
+  "5|metamate|Metamate: ws5"
   "6|ghostty|CCO: checkout3|CCO.*checkout3\\b|~|nvs CCO-checkout3"
   "6|chrome|Chrome: ws6"
   "6|omnigent|Omnigent: ws6"
+  "6|metamate|Metamate: ws6"
   "7|ghostty|FTW: checkout3|FTW.*checkout3\\b|~|nvs FTW-checkout3"
   "7|chrome|Chrome: ws7"
   "7|omnigent|Omnigent: ws7"
+  "7|metamate|Metamate: ws7"
   "8|ghostty|CCO: checkout4|CCO.*checkout4\\b|~|nvs CCO-checkout4"
   "8|chrome|Chrome: ws8"
   "8|omnigent|Omnigent: ws8"
+  "8|metamate|Metamate: ws8"
 )
 
 # STARTUP_T3_WINDOWS=0 drops the T3 Code rows and the tunnel checks they need
@@ -278,6 +291,13 @@ SWEEP_WORKSPACE="Z"
 CHROME_APP="Google Chrome"
 # Metamate's installed Chrome app ("Metamate 3"): its own app to AeroSpace.
 METAMATE_APP_PATTERN="^Metamate"
+# A browser window's title names Chrome after the page ("New Tab - Google Chrome
+# - Matt (Meta)"). A standalone window (--app), which a metamate row opens since
+# the installed app has one window only, shows the page's title alone: such a
+# window is a Metamate window, never a chrome row's, and is never swept.
+CHROME_BROWSER_TITLE_PATTERN=' - Google Chrome( - |$)'
+METAMATE_ORIGIN="https://agentcloud.internalmeta.com/"
+METAMATE_LIST_TIMEOUT="${METAMATE_LIST_TIMEOUT:-10}"
 CHROME_INVALID_TITLE_PATTERN="^Who.s using Chrome\\?$"
 claimed_chrome_ids=""
 chrome_restore_settled=false
@@ -1001,10 +1021,12 @@ find_valid_unclaimed_chrome_window_on_workspace() {
   local wid
   for wid in $(aerospace list-windows --workspace "$ws" --json 2>/dev/null \
     | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" --arg t3title "$T3_ANY_TITLE_PATTERN" --argjson t3ids "$(t3_window_ids_json)" \
+      --arg browser "$CHROME_BROWSER_TITLE_PATTERN" \
       '.[] | select(
         ."app-name" == $app and
         ((.["window-title"] // "") | test($invalid) | not) and
         ((.["window-title"] // "") | test($t3title) | not) and
+        ((.["window-title"] // "") | test($browser)) and
         (.["window-id"] | IN($t3ids[]) | not)
       ) | .["window-id"]' | sort -n); do
     if ! chrome_id_is_claimed "$wid"; then
@@ -1019,10 +1041,12 @@ find_valid_unclaimed_chrome_window() {
   local wid
   for wid in $(aerospace list-windows --all --json 2>/dev/null \
     | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" --arg t3title "$T3_ANY_TITLE_PATTERN" --argjson t3ids "$(t3_window_ids_json)" \
+      --arg browser "$CHROME_BROWSER_TITLE_PATTERN" \
       '.[] | select(
         ."app-name" == $app and
         ((.["window-title"] // "") | test($invalid) | not) and
         ((.["window-title"] // "") | test($t3title) | not) and
+        ((.["window-title"] // "") | test($browser)) and
         (.["window-id"] | IN($t3ids[]) | not)
       ) | .["window-id"]' | sort -n); do
     if ! chrome_id_is_claimed "$wid"; then
@@ -1037,10 +1061,12 @@ workspace_has_claimed_chrome_window() {
   local ws="$1" wid
   for wid in $(aerospace list-windows --workspace "$ws" --json 2>/dev/null \
     | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" --arg t3title "$T3_ANY_TITLE_PATTERN" --argjson t3ids "$(t3_window_ids_json)" \
+      --arg browser "$CHROME_BROWSER_TITLE_PATTERN" \
       '.[] | select(
         ."app-name" == $app and
         ((.["window-title"] // "") | test($invalid) | not) and
         ((.["window-title"] // "") | test($t3title) | not) and
+        ((.["window-title"] // "") | test($browser)) and
         (.["window-id"] | IN($t3ids[]) | not)
       ) | .["window-id"]'); do
     chrome_id_is_claimed "$wid" && return 0
@@ -1486,6 +1512,91 @@ t3_row_waits_on_tunnel() {
   return 1
 }
 
+# metamate_window_ids WS -> ascending ids of the standalone Metamate windows on
+# WS: Chrome's windows without a browser window's title, but for a profile
+# picker and T3 Code's.
+metamate_window_ids() {
+  aerospace list-windows --workspace "$1" --json 2>/dev/null \
+    | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" --arg t3title "$T3_ANY_TITLE_PATTERN" \
+      --argjson t3ids "$(t3_window_ids_json)" --arg browser "$CHROME_BROWSER_TITLE_PATTERN" \
+      '.[] | select(
+        ."app-name" == $app and
+        ((.["window-title"] // "") | test($invalid) | not) and
+        ((.["window-title"] // "") | test($t3title) | not) and
+        ((.["window-title"] // "") | test($browser) | not) and
+        (.["window-id"] | IN($t3ids[]) | not)
+      ) | .["window-id"]' | sort -n
+}
+
+# metamate_sessions -> Metamate's sessions as `agentcloudctl list` prints them (a
+# JSON array), or [] when it fails or takes over METAMATE_LIST_TIMEOUT seconds.
+# Asked once a run, kept in METAMATE_SESSIONS_CACHE: callers run in command
+# substitutions.
+metamate_sessions() {
+  if [[ ! -e "$METAMATE_SESSIONS_CACHE" ]]; then
+    # Bounded with perl rather than timeout(1), which a Mac may not have.
+    if ! perl -e '$t = shift; defined($pid = fork) or exit 127; $pid or exec @ARGV or exit 127;
+          $SIG{ALRM} = sub { kill "TERM", $pid; exit 124 }; alarm $t; waitpid $pid, 0; exit $? >> 8' \
+          "$METAMATE_LIST_TIMEOUT" agentcloudctl list > "$METAMATE_SESSIONS_CACHE.tmp" 2>/dev/null \
+        || ! jq -e 'type == "array"' "$METAMATE_SESSIONS_CACHE.tmp" >/dev/null 2>&1; then
+      echo "[Metamate] agentcloudctl list failed or took over ${METAMATE_LIST_TIMEOUT}s; windows open on the inbox" >&2
+      echo '[]' > "$METAMATE_SESSIONS_CACHE.tmp"
+    fi
+    mv "$METAMATE_SESSIONS_CACHE.tmp" "$METAMATE_SESSIONS_CACHE"
+  fi
+  cat "$METAMATE_SESSIONS_CACHE"
+}
+
+# metamate_url WS -> where workspace WS's Metamate window opens: the most
+# recently active session on its devserver, in its checkout (not archived, not a
+# sub-agent), else the inbox.
+metamate_url() {
+  local row host="" checkout="" session=""
+  row=$(workspaces --json 2>/dev/null | jq -r --arg ws "$1" '
+    .workspaces[] | select(.workspace == $ws and .kind == "devserver") | [.host, .checkout] | @tsv') || row=""
+  [[ -z "$row" ]] || IFS=$'\t' read -r host checkout <<< "$row"
+  checkout="${checkout%/}"
+  if [[ -n "$host" && -n "$checkout" ]]; then
+    session=$(metamate_sessions | jq -r --arg host "$host" --arg dir "$checkout" '
+      [ .[] | select(
+          .archived_at_unix_ms == null and
+          (.parent // null) == null and
+          (.tree.root // .session_id) == .session_id and
+          any((.attached_nodes // [])[]; . == $host) and
+          ((.workspace // "") | rtrimstr("/") | . == $dir or startswith($dir + "/"))
+      ) ]
+      | max_by(.last_activity_unix_ms // 0) | .session_id // empty' 2>/dev/null) || session=""
+  fi
+  printf '%s%s\n' "$METAMATE_ORIGIN" "$session"
+}
+
+# reconcile_metamate_window WS TITLE -- keep a Metamate window already on WS, or
+# open one on metamate_url WS and move it there.
+reconcile_metamate_window() {
+  local ws="$1" title="$2" wid url before_snapshot
+  wid=$(metamate_window_ids "$ws" | head -n 1) || wid=""
+  if [[ -n "$wid" ]]; then
+    echo "[$title] keeping Metamate window $wid"
+    return 0
+  fi
+  url=$(metamate_url "$ws")
+  echo "[$title] opening $url on workspace $ws..."
+  before_snapshot=$(snapshot_windows)
+  open -na "$CHROME_APP" --args --profile-directory=Default --app="$url" 2>/dev/null || {
+    echo "WARNING: [$title] creation failed, skipping" >&2
+    ((failures++)) || true
+    return 0
+  }
+  if wid=$(wait_for_new_window "$CHROME_APP" "$before_snapshot" \
+      "$CHROME_BROWSER_TITLE_PATTERN|$CHROME_INVALID_TITLE_PATTERN|$T3_ANY_TITLE_PATTERN"); then
+    aerospace move-node-to-workspace --window-id "$wid" "$ws" 2>/dev/null || true
+  else
+    echo "WARNING: [$title] could not find the new Metamate window" >&2
+    ((failures++)) || true
+  fi
+  SNAPSHOT=$(snapshot_windows)
+}
+
 # stray_window_ids WS -> ids of the windows on WS that are no row's: not a
 # terminal, Chrome, Omnigent, T3 Code's browser, Metamate's installed app (whose
 # windows bin-macos/nvs-open places) or an Orchest sidebar.
@@ -1536,11 +1647,12 @@ close_invalid_chrome_windows_on_workspace() {
 find_chrome_by_title() {
   local re="$1" snapshot="${2:-}"
   [[ -n "$snapshot" ]] || snapshot=$(snapshot_windows)
-  jq -r --arg app "$CHROME_APP" --arg re "$re" \
+  jq -r --arg app "$CHROME_APP" --arg re "$re" --arg browser "$CHROME_BROWSER_TITLE_PATTERN" \
         --arg invalid "$CHROME_INVALID_TITLE_PATTERN" --arg ws "$WS11_WORKSPACE" '
     [ .[] | select(
         ."app-name" == $app and
         ((.["window-title"] // "") | test($re)) and
+        ((.["window-title"] // "") | test($browser)) and
         ((.["window-title"] // "") | test($invalid) | not)
     ) ]
     | sort_by(.["window-id"])
@@ -1920,6 +2032,9 @@ reconcile_row() {
       reconcile_t3_window "$ws" "$title"
       ! t3_row_waits_on_tunnel "$ws" || defer_row "$ws|t3"
       ;;
+    metamate)
+      reconcile_metamate_window "$ws" "$title"
+      ;;
   esac
 }
 
@@ -1977,12 +2092,12 @@ steady_titles() {
   done
   jq -r --arg rows "$rows" --arg sweep "$SWEEP_WORKSPACE" \
       --arg chrome "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" --arg t3any "$T3_ANY_TITLE_PATTERN" \
-      --arg t3app "$T3_BROWSER" --arg t3title "$T3_TITLE_PATTERN" \
+      --arg browser "$CHROME_BROWSER_TITLE_PATTERN" --arg t3app "$T3_BROWSER" --arg t3title "$T3_TITLE_PATTERN" \
       --arg omnigent "$OMNIGENT_APP" --arg omnigent_invalid "$OMNIGENT_INVALID_TITLE_PATTERN" \
       --arg cal "$WS11_CAL_TITLE_RE" --arg slack "$WS11_SLACK_TITLE_RE" --arg ws11 "$WS11_WORKSPACE" '
     def title: (.["window-title"] // "");
     def pick($all; $re):
-      [ $all[] | select(."app-name" == $chrome and (title | test($re)) and (title | test($invalid) | not)) ]
+      [ $all[] | select(."app-name" == $chrome and (title | test($re)) and (title | test($browser)) and (title | test($invalid) | not)) ]
       | sort_by(.["window-id"]) | ((map(select(.workspace == $ws11)) | first) // first) | .["window-id"] // "-";
     . as $all
     | "zinvalid \([ $all[] | select(.workspace == $sweep and ."app-name" == $chrome and (title | test($invalid))) ] | length)",
@@ -1991,6 +2106,7 @@ steady_titles() {
             if ."app-name" == $chrome then
               (if (title | test($invalid)) then "invalid"
                elif (title | test($t3any)) then "t3"
+               elif (title | test($browser) | not) then "metamate"
                elif (title | test($cal)) then "cal"
                elif (title | test($slack)) then "slack"
                else "page" end)
@@ -2388,10 +2504,12 @@ done
 
 extra_chrome_ids=$(aerospace list-windows --all --json 2>/dev/null \
   | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" --arg t3title "$T3_ANY_TITLE_PATTERN" --argjson t3ids "$(t3_window_ids_json)" \
+    --arg browser "$CHROME_BROWSER_TITLE_PATTERN" \
     '.[] | select(
       ."app-name" == $app and
       ((.["window-title"] // "") | test($invalid) | not) and
       ((.["window-title"] // "") | test($t3title) | not) and
+      ((.["window-title"] // "") | test($browser)) and
       (.["window-id"] | IN($t3ids[]) | not)
     ) | .["window-id"]' | sort -n) || true
 for wid in $extra_chrome_ids; do
