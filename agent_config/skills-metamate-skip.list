@@ -1,0 +1,5 @@
+# Skills metamate-skills-sync leaves out of Metamate 3: they drive Omnigent's
+# own tools, which a Metamate session does not have. A Metamate version of a
+# skill goes in agent_config/skills-metamate instead.
+
+watch-anything

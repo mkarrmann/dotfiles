@@ -59,6 +59,32 @@ class AllSkillsTest(unittest.TestCase):
             sync.all_skills(d)
 
 
+class MetamateSkillsTest(unittest.TestCase):
+    def test_skip_list_drops_and_metamate_folder_replaces_by_name(self):
+        root = Path(tempfile.mkdtemp())
+        for rel in ("skills/shared", "skills/watch", "skills/omnigent-only", "skills-metamate/watch", "skills-metamate/new"):
+            (root / rel).mkdir(parents=True)
+            (root / rel / "SKILL.md").write_text("---\nname: x\n---\n")
+        (root / "skip.list").write_text("# Omnigent tools\nomnigent-only  # its tool is not here\n\n")
+        self.assertEqual(
+            sync.metamate_skills(root / "skills", root / "skills-metamate", root / "skip.list"),
+            {
+                "shared": root / "skills/shared",
+                "watch": root / "skills-metamate/watch",
+                "new": root / "skills-metamate/new",
+            },
+        )
+
+    def test_without_a_metamate_folder_or_skip_list_every_shared_skill_goes(self):
+        root = Path(tempfile.mkdtemp())
+        (root / "skills/shared").mkdir(parents=True)
+        (root / "skills/shared/SKILL.md").write_text("---\nname: x\n---\n")
+        self.assertEqual(
+            sync.metamate_skills(root / "skills", root / "absent", root / "absent.list"),
+            {"shared": root / "skills/shared"},
+        )
+
+
 class InstructionsTest(unittest.TestCase):
     def test_set_again_only_when_the_text_changed(self):
         import hashlib

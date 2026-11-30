@@ -136,7 +136,12 @@ every harness:
   hosts, the global ones elsewhere (as Codex and Pi).
 - Metamate 3: all of them, uploaded to its settings by
   `bin/metamate-skills-sync` (its hosted Claude Code loads no
-  `~/.claude/skills`), every 15 minutes from the primary hub.
+  `~/.claude/skills`), every 15 minutes from the primary hub. Two exceptions:
+  the Omnigent-only skills in `skills-metamate-skip.list` stay out, and a
+  skill in `skills-metamate/` replaces the same-named one, so a session finds
+  the version that works there under the name the global rules use
+  (`phabricator-diff-watch`: Signals watches instead of the Omnigent watcher).
+  `sync.sh` links nothing from `skills-metamate/`.
 
 Nothing is linked into `~/checkoutN/.claude/skills/` any more: Metamate's
 hosted Claude Code listed every skill there twice, once from the checkout and

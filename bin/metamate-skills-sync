@@ -6,8 +6,12 @@ Metamate sessions load skills from the person's Metamate settings, not from
 ~/.claude/skills or ~/.agents/skills (agentcloud spec 2783), so a dotfiles skill
 reaches Metamate's own agent, Codex and Muse only as a catalog skill installed
 for Agentcloud. That is every skill in agent_config/skills, the vendored
-meta-powertools ones under meta-powertools-vendored/ included: the same set
-sync.sh gives Claude Code in a checkout. For each one this:
+meta-powertools ones under meta-powertools-vendored/ included (the same set
+sync.sh gives Claude Code), less the Omnigent-only ones named in
+agent_config/skills-metamate-skip.list, with a skill in
+agent_config/skills-metamate replacing the same-named one: a Metamate-only
+version that no other harness sees, since sync.sh links nothing from there.
+For each one this:
 
   - creates a private ("Only Me") catalog skill on first sight, under the
     skill's own name, or `mk-<name>` when that name is taken by someone else
@@ -39,10 +43,12 @@ import sys
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Set
 
 DOTFILES = Path(__file__).resolve().parent.parent
 SKILLS_DIR = DOTFILES / "agent_config" / "skills"
+METAMATE_SKILLS_DIR = DOTFILES / "agent_config" / "skills-metamate"
+METAMATE_SKIP_LIST = DOTFILES / "agent_config" / "skills-metamate-skip.list"
 VENDORED = "meta-powertools-vendored"
 # Metamate's Settings > User instructions: "personal guidance added to the system
 # prompt of every new session", kept in the (tenant, agent) row the Settings page
@@ -100,6 +106,29 @@ def all_skills(skills_dir: Path = SKILLS_DIR) -> Dict[str, Path]:
                     raise SystemExit(f"metamate-skills-sync: two skills named {d.name}: {found[d.name]} and {d}")
                 found[d.name] = d
     return found
+
+
+def listed_names(path: Path) -> Set[str]:
+    """The names in a list file: one per line, `#` comments and blank lines ignored."""
+    if not path.is_file():
+        return set()
+    return {line.split("#", 1)[0].strip() for line in path.read_text().splitlines()} - {""}
+
+
+def metamate_skills(
+    skills_dir: Path = SKILLS_DIR,
+    metamate_dir: Path = METAMATE_SKILLS_DIR,
+    skip_list: Path = METAMATE_SKIP_LIST,
+) -> Dict[str, Path]:
+    """The skills Metamate gets, by name: every shared skill but the skipped ones,
+    with each Metamate-only skill replacing the shared skill of its name."""
+    skipped = listed_names(skip_list)
+    skills = {name: path for name, path in all_skills(skills_dir).items() if name not in skipped}
+    if metamate_dir.is_dir():
+        for d in sorted(metamate_dir.iterdir()):
+            if d.is_dir() and (d / "SKILL.md").is_file():
+                skills[d.name] = d
+    return skills
 
 
 # What the catalog can store (agentcloud spec 017 DEC-2); anything else in a
@@ -255,7 +284,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
-    dirs = all_skills()
+    dirs = metamate_skills()
     listed = list(dirs)
     files = {name: skill_files(path) for name, path in dirs.items()}
     hashes = {name: content_hash(f) for name, f in files.items()}
