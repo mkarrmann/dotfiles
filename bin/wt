@@ -56,9 +56,10 @@ valid_label() {
 
 # Echoes the labels of ephemeral worktrees (anything under ~/wt that sl
 # lists as a member of the main's worktree group).
+# A wks workspace's worktrees (~/wt/<label>/fbsource) are bin/wks's, not these.
 list_ephemeral() {
   sl --cwd "$MAIN" worktree list -Tjson 2>/dev/null \
-    | jq -r --arg root "$WT_ROOT/" '.[] | select(.path | startswith($root)) | .path'
+    | jq -r --arg root "$WT_ROOT/" '.[] | select(.path | startswith($root)) | select(.path | ltrimstr($root) | contains("/") | not) | .path'
 }
 
 # Echoes the root of CHECKOUT if it is a member of the main's worktree group;
@@ -191,6 +192,7 @@ cmd_clean() {
   local swept=0
   for entry in "$WT_ROOT"/*; do
     [[ -e "$entry" ]] || continue
+    [[ ! -d "$entry/fbsource" ]] || continue  # a bin/wks workspace
     if ! grep -Fxq "$entry" <<<"$known"; then
       warn "stray entry: $entry (not a known worktree)"
       ((swept++)) || true

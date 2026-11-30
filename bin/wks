@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# wks: workspaces on demand -- an fbsource and a configerator worktree side by
+# side under ~/wt/<label>, set up like a ~/checkoutN, and taken down again.
+#
+#   wks new <label> [--from checkoutN] [--at REV] [--no-configerator]
+#                  [--session] [--harness H] [--prompt TEXT]
+#   wks list
+#   wks done <label> [--force] [--archive]
+#
+# new: worktrees of ~/checkout1's repos (or --from another checkout's: its
+#   commit), at REV with --at; the workspace instructions (AGENTS.md, CLAUDE.md)
+#   and skills linked in as sync.sh links them into ~/checkoutN; its headless
+#   nvim started (bin/nvs-ensure). With --session, a Metamate thread in
+#   <label>/fbsource (Claude Code unless --harness), first message --prompt;
+#   its URL is printed. Open it and press alt-e (bin-macos/nvs-open) for the
+#   terminal.
+#   ~/.localrc gives the workspace its own Maven build roots ($BUILD_ROOT/
+#   presto-trunk-<label> ...) and m2 repository; Buck shares the daemon.
+# done: refuses while either repo has uncommitted changes (--force destroys
+#   them; draft commits stay in Commit Cloud); stops the nvim, removes the
+#   worktrees and the workspace's build directories; --archive also archives
+#   its Metamate threads.
+#
+# Agents' one-repo scratch worktrees are bin/wt's (~/wt/<label> itself is the
+# fbsource worktree there); a wks workspace is ~/wt/<label>/{fbsource,configerator}.
+set -euo pipefail
+
+WT_ROOT="$HOME/wt"
+BUILD_ROOT="${BUILD_ROOT:-/data/users/$USER/builds}"
+DOTFILES_DIR="${DOTFILES_DIR:-$HOME/dotfiles}"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/nvs"
+REPOS=(fbsource configerator)
+
+die() { printf 'wks: %s\n' "$*" >&2; exit 1; }
+
+valid_label() {
+  [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || die "label '$1' must match [A-Za-z0-9._-]+"
+  case "$1" in checkout[0-9]*) die "label '$1' is reserved (it would share ~/$1's Maven build dirs)" ;; esac
+}
+
+# The nvs session prefix for this host: its declared sessions' (CCO, FTW), else
+# the short hostname.
+host_prefix() {
+  local list name _rest
+  if list="$("$DOTFILES_DIR/bin/nvs-sessions-file" 2>/dev/null)"; then
+    while read -r name _rest; do
+      [[ -n "$name" && "$name" != \#* ]] || continue
+      printf '%s\n' "${name%%-*}"
+      return
+    done < "$list"
+  fi
+  hostname -s
+}
+
+cmd_new() {
+  local label="" from="checkout1" at="" configerator=true session=false harness="claude-code" prompt=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --from) from="${2:?}"; shift 2 ;;
+      --at) at="${2:?}"; shift 2 ;;
+      --no-configerator) configerator=false; shift ;;
+      --session) session=true; shift ;;
+      --harness) harness="${2:?}"; shift 2 ;;
+      --prompt) prompt="${2:?}"; session=true; shift 2 ;;
+      -*) die "unknown flag: $1" ;;
+      *) [[ -z "$label" ]] || die "extra argument: $1"; label="$1"; shift ;;
+    esac
+  done
+  [[ -n "$label" ]] || die "usage: wks new <label> [--from checkoutN] [--at REV] [--no-configerator] [--session] [--prompt TEXT]"
+  valid_label "$label"
+  from="${from#"$HOME"/}"
+  local origin="$HOME/$from" root="$WT_ROOT/$label" repo
+  [[ -d "$origin/fbsource" ]] || die "$origin/fbsource does not exist"
+  [[ ! -e "$root" ]] || die "$root already exists"
+  mkdir -p "$root"
+
+  for repo in "${REPOS[@]}"; do
+    [[ "$repo" == fbsource || "$configerator" == true ]] || continue
+    [[ -d "$origin/$repo" ]] || { echo "wks: no $origin/$repo; skipping it" >&2; continue; }
+    echo "wks: $root/$repo (from $origin/$repo)"
+    ( cd "$origin/$repo" && sl worktree add "$root/$repo" --label "$label" >/dev/null )
+    if [[ -n "$at" && "$repo" == fbsource ]]; then
+      ( cd "$root/$repo" && sl goto -q "$at" )
+    fi
+  done
+
+  # What sync.sh puts in a ~/checkoutN: the workspace instructions, and the
+  # skills (checkout1's links, which sync.sh keeps current).
+  ln -s "$DOTFILES_DIR/agent_config/meta-workspace-preferences.md" "$root/AGENTS.md"
+  ln -s "$DOTFILES_DIR/agent_config/meta-workspace-preferences.md" "$root/CLAUDE.md"
+  if [[ -d "$HOME/checkout1/.claude/skills" ]]; then
+    mkdir -p "$root/.claude"
+    ln -s "$HOME/checkout1/.claude/skills" "$root/.claude/skills"
+  fi
+
+  local nvim
+  if nvim="$("$DOTFILES_DIR/bin/nvs-ensure" --prefix "$(host_prefix)" "$root/fbsource" 2>&1)"; then
+    echo "wks: nvim ${nvim%% *} running"
+  else
+    echo "wks: nvim not started: $nvim" >&2
+  fi
+
+  if [[ "$session" == true ]]; then
+    local args=(create --harness "$harness" --node-id "$(hostname -f)" --workspace "$root/fbsource" --title "$label")
+    [[ -z "$prompt" ]] || args+=(--prompt "$prompt")
+    local id
+    id="$(agentcloudctl "${args[@]}" 2>/dev/null | tail -n 1)" || die "agentcloudctl create failed"
+    echo "wks: Metamate thread https://agentcloud.internalmeta.com/$id"
+  fi
+  echo "wks: $root ready"
+}
+
+cmd_list() {
+  local root repo
+  for root in "$WT_ROOT"/*/; do
+    root="${root%/}"
+    [[ -d "$root/fbsource" ]] || continue
+    printf '%s' "$(basename "$root")"
+    for repo in "${REPOS[@]}"; do
+      [[ -d "$root/$repo" ]] || continue
+      printf '  %s@%s' "$repo" "$(sl --cwd "$root/$repo" log -r . -T '{node|short}' 2>/dev/null || echo '?')"
+    done
+    printf '\n'
+  done
+}
+
+cmd_done() {
+  local label="" force=false archive=false
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --force) force=true; shift ;;
+      --archive) archive=true; shift ;;
+      -*) die "unknown flag: $1" ;;
+      *) [[ -z "$label" ]] || die "extra argument: $1"; label="$1"; shift ;;
+    esac
+  done
+  [[ -n "$label" ]] || die "usage: wks done <label> [--force] [--archive]"
+  valid_label "$label"
+  local root="$WT_ROOT/$label" repo st f name workdir
+  [[ -d "$root/fbsource" ]] || die "$root is not a wks workspace"
+
+  for repo in "${REPOS[@]}"; do
+    [[ -d "$root/$repo" ]] || continue
+    st="$(sl --cwd "$root/$repo" status 2>/dev/null || true)"
+    if [[ -n "$st" && "$force" != true ]]; then
+      printf '%s\n' "$st" | sed "s|^|  $repo: |" >&2
+      die "$root/$repo has uncommitted changes; commit them, or pass --force to destroy them"
+    fi
+  done
+
+  if [[ "$archive" == true ]]; then
+    agentcloudctl list 2>/dev/null | jq -r --arg root "$root" \
+      '.[] | select(.archived_at_unix_ms == null and ((.workspace // "") | startswith($root + "/") or . == $root)) | .session_id' |
+      while read -r id; do
+        agentcloudctl archive -s "$id" >/dev/null 2>&1 && echo "wks: archived Metamate thread $id"
+      done
+  fi
+
+  for f in "$STATE_DIR"/*.env; do
+    [[ -f "$f" ]] || continue
+    workdir="$(sed -n 's/^WORKDIR=//p' "$f" | tail -n 1)"
+    [[ "$workdir" == "$root" || "$workdir" == "$root"/* ]] || continue
+    name="$(basename "$f" .env)"
+    systemctl --user disable --now "nvs@$name.service" >/dev/null 2>&1 || true
+    rm -f "$f"
+    echo "wks: stopped nvim $name"
+  done
+
+  for repo in "${REPOS[@]}"; do
+    [[ -d "$root/$repo" ]] || continue
+    ( cd "$HOME/checkout1/$repo" && sl worktree remove -y "$root/$repo" >/dev/null )
+    echo "wks: removed $root/$repo"
+  done
+  rm -f "$root/AGENTS.md" "$root/CLAUDE.md" "$root/.claude/skills"
+  rmdir "$root/.claude" 2>/dev/null || true
+  rmdir "$root" || die "$root still holds files; left it"
+
+  local dir
+  for dir in "$BUILD_ROOT/presto-trunk-$label" "$BUILD_ROOT/presto-facebook-trunk-$label" "$BUILD_ROOT/m2-repo-$label"; do
+    [[ -e "$dir" ]] || continue
+    rm -rf -- "$dir"
+    echo "wks: deleted $dir"
+  done
+  echo "wks: $label done"
+}
+
+case "${1:-}" in
+  new) shift; cmd_new "$@" ;;
+  list|ls) shift; cmd_list "$@" ;;
+  done|rm) shift; cmd_done "$@" ;;
+  ""|-h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) die "unknown command: $1 (try 'wks --help')" ;;
+esac
