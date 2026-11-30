@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# nvs-remote HOST PATH [PREFIX] [TITLE_B64]: the one window for a workspace on
+# a machine other than the hubs (an OnDemand), opened by bin-macos/nvs-open.
+#
+# It connects to HOST with ET, Duo and all, right here, and runs bin/nvs-attach
+# there, which attaches this terminal to the workspace's headless nvim. When the
+# connection ends it reconnects in place, and stops once HOST no longer resolves
+# (its lease is over). The hubs keep their tunnel windows on T instead: they
+# serve several windows each and need no Duo per window.
+set -uo pipefail
+
+host="${1:?usage: nvs-remote HOST PATH [PREFIX] [TITLE_B64]}"
+path="${2:?usage: nvs-remote HOST PATH [PREFIX] [TITLE_B64]}"
+prefix="${3:-${host%%.*}}"
+title_b64="${4:-}"
+NVS_CLIP_PORT="${NVS_CLIP_PORT:-8765}"
+RETRY_DELAY="${NVS_REMOTE_RETRY_DELAY:-3}"
+
+# Yanks in the remote nvim reach the Mac's clipboard through this listener
+# and the reverse forward below.
+nvs-clip-listen >/dev/null 2>&1 &
+disown
+
+attach="\$HOME/bin/nvs-attach --prefix $prefix"
+[[ -z "$title_b64" ]] || attach+=" --title-b64 $title_b64"
+attach+=" $path"
+
+host_resolves() {
+  python3 -c 'import socket, sys; socket.getaddrinfo(sys.argv[1], None)' "$host" >/dev/null 2>&1
+}
+
+while true; do
+  printf '\033]0;%s\007' "$prefix: $path"
+  echo "Connecting to $host (approve Duo if asked)..."
+  NVS_TUNNEL_BOOTSTRAP=v3 x2ssh -et "$host" -r "$NVS_CLIP_PORT:$NVS_CLIP_PORT" \
+    -c "exec zsh -lc '$attach'"
+  # 0: nvim was quit on purpose, and the window's work is done.
+  [[ $? -ne 0 ]] || exit 0
+  if ! host_resolves; then
+    echo "$host no longer resolves (its lease has likely ended)."
+    exit 0
+  fi
+  echo "Disconnected from $host; reconnecting in ${RETRY_DELAY}s (Ctrl-C to stop)."
+  sleep "$RETRY_DELAY"
+done

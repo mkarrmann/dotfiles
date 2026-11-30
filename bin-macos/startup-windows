@@ -274,8 +274,6 @@ done
 WORKSPACES=("${enabled_workspaces[@]}")
 
 SWEEP_WORKSPACE="Z"
-# bin-macos/nvs-open's tunnel windows for other machines: "HOST: tunnels".
-TUNNEL_WINDOW_PATTERN=": tunnels$"
 
 CHROME_APP="Google Chrome"
 # Metamate's installed Chrome app ("Metamate 3"): its own app to AeroSpace.
@@ -2453,16 +2451,14 @@ if ! reconcile_expected_managed_windows 20; then
   ((failures++)) || true
 fi
 
-# Sweep unmatched Ghostty windows from managed workspaces. Not the tunnel
-# windows bin-macos/nvs-open opens on T for other machines.
+# Sweep unmatched Ghostty windows from managed workspaces
 matched_pattern=$(printf '%s\n' "${matched_ids[@]}" | jq -R -s 'split("\n") | map(select(. != "") | tonumber)')
 for ws in $(managed_workspaces); do
   stray_ids=$(aerospace list-windows --workspace "$ws" --json 2>/dev/null \
-    | jq -r --argjson matched "$matched_pattern" --arg tunnels "$TUNNEL_WINDOW_PATTERN" \
+    | jq -r --argjson matched "$matched_pattern" \
       '[.[] | select(
         ."app-name" == "Ghostty" and
-        (.["window-id"] | IN($matched[]) | not) and
-        (.["window-title"] | test($tunnels) | not)
+        (.["window-id"] | IN($matched[]) | not)
       )] | .[]["window-id"]') || true
   for wid in $stray_ids; do
     [[ -z "$wid" ]] && continue

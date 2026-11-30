@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# nvs-attach [--prefix PREFIX] [--title-b64 TITLE] PATH: attach this terminal
+# to the headless nvim of the workspace holding PATH, starting it if needed
+# (bin/nvs-ensure), after listing what the session changed there in its
+# quickfix list (nvim/lua/lib/session-changes.lua).
+#
+# The far end of the one window bin-macos/nvs-open opens for a machine other
+# than the hubs: bin-macos/nvs-remote connects to the machine with ET and runs
+# this, so the window is the connection and the editor at once. The nvim keeps
+# running when the window or the connection goes.
+set -euo pipefail
+
+script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+prefix="$(hostname -s)"
+title_b64=""
+path=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --prefix) prefix="${2:?}"; shift 2 ;;
+    --title-b64) title_b64="${2:?}"; shift 2 ;;
+    -*) echo "nvs-attach: unknown flag: $1" >&2; exit 2 ;;
+    *) path="$1"; shift ;;
+  esac
+done
+[[ -n "$path" ]] || { echo "usage: nvs-attach [--prefix PREFIX] [--title-b64 TITLE] PATH" >&2; exit 2; }
+
+read -r session port root < <("$script_dir/nvs-ensure" --prefix "$prefix" "$path") ||
+  { echo "nvs-attach: no nvim for $path" >&2; exit 1; }
+
+b64() { printf '%s' "$1" | base64 -w0; }
+changes_lua="$script_dir/../nvim/lua/lib/session-changes.lua"
+if [[ -f "$changes_lua" ]]; then
+  title_arg="${title_b64:-$(b64 "Changes in $root")}"
+  nvim --server "localhost:$port" --remote-expr \
+    "luaeval('dofile(vim.base64.decode(_A[1])).show(vim.base64.decode(_A[2]), vim.base64.decode(_A[3]))', ['$(b64 "$changes_lua")', '$(b64 "$path")', '$title_arg'])" \
+    >/dev/null 2>&1 || true
+fi
+
+printf '\033]0;%s\007' "$session"
+exec nvim --server "localhost:$port" --remote-ui
