@@ -1626,8 +1626,9 @@ reconcile_metamate_window() {
 }
 
 # stray_window_ids WS -> ids of the windows on WS that are no row's: not a
-# terminal, Chrome, Omnigent, T3 Code's browser, Metamate's installed app (whose
-# windows bin-macos/nvs-open places) or an Orchest sidebar.
+# terminal, Chrome, Omnigent, T3 Code's browser or Metamate's installed app (whose
+# windows bin-macos/nvs-open places). An Orchest workspace window is a stray too:
+# only the Overview, on workspace 11, is kept.
 stray_window_ids() {
   aerospace list-windows --workspace "$1" --json 2>/dev/null \
     | jq -r --arg chrome "$CHROME_APP" --arg omnigent "$OMNIGENT_APP" --arg t3 "$T3_BROWSER" \
@@ -1638,8 +1639,7 @@ stray_window_ids() {
         ."app-name" != $chrome and
         ."app-name" != $omnigent and
         ."app-name" != $t3 and
-        (."app-name" | test($metamate) | not) and
-        (.["window-title"] | test("Orchest \\[") | not)
+        (."app-name" | test($metamate) | not)
       )] | .[]["window-id"]'
 }
 
@@ -2071,8 +2071,8 @@ reconcile_row() {
 # digest of everything its rows, sweeps and layout pass read. A later run that
 # finds the same digest skips them, as they would all find nothing to do. It
 # still does what a full run redoes every time: the tunnel checks and cleanups
-# before this point, pinning Omnigent's window to its conversation, Orchest's
-# placement, the workspace-11 dashboard and T3 Code's client settings. A row
+# before this point, pinning Omnigent's window to its conversation, launching
+# Orchest, the workspace-11 dashboard and T3 Code's client settings. A row
 # deferred, or a window changed by any of those, makes it a full run after all.
 # The digest has the boot and the apps' processes, so a login never matches, and
 # this script's code and the workspace table, so neither can change under it. It
@@ -2271,7 +2271,7 @@ finish_t3_settings() {
 # summary.
 finish_run() {
   # Provision and arrange the workspace-11 dashboard after the standard workspace
-  # and Orchest placement passes have converged. The reserved ids travel with the
+  # passes have converged and Orchest is up. The reserved ids travel with the
   # call: arrange-ws11 would otherwise re-resolve '^Calendar\b' / ' - Slack - ' from
   # scratch, and any other Chrome window showing a calendar matches just as well.
   WS11_CAL_WINDOW_ID="$WS11_CAL_WINDOW_ID" \
@@ -2287,7 +2287,7 @@ finish_run() {
   aerospace workspace 1 2>/dev/null || true
 
   # Trigger SketchBar reconciliation so items are created for any workspaces
-  # that appeared after SketchBar's initial sync (T, Z, Orchest workspaces, etc.)
+  # that appeared after SketchBar's initial sync (T, Z, etc.)
   sketchybar --trigger aerospace_reconcile 2>/dev/null || true
 
   if [[ -n "$pending_rows" ]]; then
@@ -2453,7 +2453,7 @@ fi
 
 if fast_path_applies; then
   fast_path=true
-  echo "Nothing a full run fixes changed since the last one: pinning Omnigent, checking Orchest,"
+  echo "Nothing a full run fixes changed since the last one: pinning Omnigent, launching Orchest,"
   echo "the splits and workspace 11 (startup-windows --full redoes everything)."
   pending_rows=""
   pending_ready=true
@@ -2467,7 +2467,7 @@ if fast_path_applies; then
     echo "WARNING: orchest-open-workspaces failed" >&2
     ((failures++)) || true
   }
-  # Pinning Omnigent may land another window, and Orchest may open or move one:
+  # Pinning Omnigent may land another window, and launching Orchest opens one:
   # then the sweeps and layout pass have work after all. So does a row deferred.
   if [[ -n "$pending_rows" ]] || \
      [[ "$(steady_windows "$(steady_snapshot)")" != "$(grep '^win ' "$STEADY_STATE_FILE")" ]]; then
@@ -2572,6 +2572,7 @@ for wid in $(omnigent_window_ids); do
 done
 
 # ── Orchest ──────────────────────────────────────────────────────────
+# Launch only: its Overview window is placed on workspace 11 by arrange-ws11.
 
 orchest-open-workspaces ${ORCHEST_MODE_FLAG:+$ORCHEST_MODE_FLAG} || {
   echo "WARNING: orchest-open-workspaces failed" >&2
@@ -2650,30 +2651,6 @@ ARRANGE_ATTEMPTS=8 ARRANGE_RETRY_SLEEP=1 arrange-workspaces $(managed_workspaces
   echo "WARNING: arrange-workspaces did not converge" >&2
   ((failures++)) || true
 }
-
-# A successful layout must still contain every Orchest sidebar. If an
-# AeroSpace mutation raced the layout pass, repair the placements, rebuild the
-# affected trees, and verify again. This also heals stale desktopWorkspaceId
-# values learned while an Orchest window was temporarily on Z.
-if ! orchest-open-workspaces --verify-only; then
-  echo "[Orchest] final placement verification failed; repairing and rebuilding layouts..."
-  if orchest-open-workspaces --reconcile-only; then
-    # managed_workspaces intentionally expands to separate arguments.
-    # shellcheck disable=SC2046
-    ARRANGE_ATTEMPTS=8 ARRANGE_RETRY_SLEEP=1 arrange-workspaces --force $(managed_workspaces) || {
-      echo "WARNING: arrange-workspaces did not converge after Orchest repair" >&2
-      ((failures++)) || true
-    }
-  else
-    echo "WARNING: final Orchest placement repair failed" >&2
-    ((failures++)) || true
-  fi
-
-  if ! orchest-open-workspaces --verify-only; then
-    echo "WARNING: final Orchest placement verification still failed" >&2
-    ((failures++)) || true
-  fi
-fi
 
 # If auto-accordion is re-enabled, it should do a full rebuild for any window
 # that appears after this point, so no drain sleep is needed here.

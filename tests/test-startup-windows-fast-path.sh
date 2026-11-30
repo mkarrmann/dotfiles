@@ -246,7 +246,6 @@ new_desktop() {
       else
         printf '%s\t%s\tOmnigent\tChat %s\tv_accordion\th_tiles\n' "$((6900 + ws))" "$ws" "$ws"
       fi
-      printf '%s\t%s\tOrchest\tWorkspace — Orchest [abcd000%s]\th_tiles\th_tiles\n' "$((4280 + ws))" "$ws" "$ws"
       [ "$ws" = 8 ] || printf '%s\t%s\tGoogle Chrome\tSession %s - Me\tv_accordion\th_tiles\n' "$((4800 + ws))" "$ws" "$ws"
     done
     printf '696\t1\tOmnigent\tMy chat\tv_accordion\th_tiles\n'
@@ -522,7 +521,7 @@ group_steady() {
   check "exiting 0, clean" "0 Done." "$rc $(tail -n 1 "$DESK/run2.out")"
   check "with no Chrome, T3 Code or terminal row" "0" "$(grep -cE '^\[(Chrome|T3): ws|^\[(CCO|FTW): checkout|^\[Local MacOS\]|\[ws11\] reserved' "$DESK/run2.out" || true)"
   check "still pinning Omnigent's window" "1" "$(calls 'open omnigent://local.omnigent.localhost:6443/c/s1')"
-  check "checking Orchest's placement" "1" "$(calls 'orchest-open-workspaces --prod')"
+  check "launching Orchest" "1" "$(calls 'orchest-open-workspaces --prod')"
   check "arranging workspace 11" "1" "$(calls 'arrange-workspaces --ensure-windows 11')"
   check "syncing T3 Code's client settings" "1" "$(calls 't3-client-settings')"
   check "but not laying out workspaces 1-8 and T" "0" "$(calls 'arrange-workspaces 1 2')"
@@ -545,6 +544,11 @@ group_steady() {
   run_sw > "$DESK/run4.out" 2>&1 || true
   check "a stray window on a managed workspace: a full run, which sweeps it" "full Z" \
     "$(fast_taken "$DESK/run4.out") $(awk -F'\t' '$1 == 9200 { print $2 }' "$SIM/windows")"
+  printf '9201\t2\tOrchest\tWorkspace — Orchest [abcd0002]\th_tiles\th_tiles\n' >> "$SIM/windows"
+  fresh_calls
+  run_sw > "$DESK/run4b.out" 2>&1 || true
+  check "a leftover Orchest sidebar: a full run sweeps it, the Overview stays on 11" "full Z 11" \
+    "$(fast_taken "$DESK/run4b.out") $(awk -F'\t' '$1 == 9201 { print $2 }' "$SIM/windows") $(awk -F'\t' '$1 == 4279 { print $2 }' "$SIM/windows")"
   fresh_calls
   run_sw > "$DESK/run5.out" 2>&1 || true
   check "after which the fast path again" "fast" "$(fast_taken "$DESK/run5.out")"

@@ -45,6 +45,8 @@ aerospace() {
 #   - Workspace 11: delegated to arrange-ws11.
 #   - Workspace Z: overflow/scaffolding, intentionally left unchanged.
 # Standard workspaces without Orchest windows stay as a flat accordion.
+# NOTE: startup-windows no longer opens Orchest sidebars (it sweeps them to Z),
+# so the flat accordion is the path taken; the sidebar branch is dormant.
 # Skips a workspace whose window set hasn't changed since its last arrangement
 # and whose tree still has the right shape, to preserve manual size adjustments:
 # that check only reads, so an unchanged run moves no focus. If only the split is

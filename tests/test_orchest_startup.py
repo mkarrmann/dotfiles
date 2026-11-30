@@ -26,8 +26,7 @@ class StartupTest(unittest.TestCase):
             (root / "bin").mkdir()
             (root / "apps/desktop/out/main").mkdir(parents=True)
             (root / "apps/desktop/out/main/index.js").touch()
-            # Run the real launch phase, stopping before any workspace mutation.
-            script = SCRIPT.read_text().split("workspace_json='[]'", 1)[0]
+            script = SCRIPT.read_text()
             script = script.replace('${HOME}/dev/orchest', '${ORCHEST_TEST_DIR}')
             script = script.replace('deadline=$((SECONDS + 20))', 'deadline=$((SECONDS + 1))')
             script += '\ntouch "$ORCHEST_TEST_DIR/ready"\n'
@@ -116,12 +115,6 @@ class StartupTest(unittest.TestCase):
                 result, launched, _, _ = self.run_startup([dict(exit=7), health()], mode)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(launched, command)
-
-    def test_absent_verify_never_launches(self):
-        result, launched, _, _ = self.run_startup([dict(exit=7)], "--verify-only")
-        self.assertEqual(result.returncode, 1)
-        self.assertIsNone(launched)
-        self.assertIn("is not running", result.stderr)
 
     def test_incompatible_listeners_never_launch(self):
         responses = [dict(status=200, body="Orchest CLI Server"),

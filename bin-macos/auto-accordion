@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Called by AeroSpace on-window-detected to integrate new windows into the
 # sidebar+accordion layout on workspaces that have an Orchest sidebar.
+# NOTE: dormant twice over: the hook is disabled in aerospace.toml, and
+# startup-windows no longer opens Orchest sidebars.
 #
 # Always does a full `arrange-workspaces --force` rebuild. Earlier versions
 # tried `aerospace move right` to slot the new window into the existing
