@@ -47,6 +47,7 @@ through `agentcloudctl` and the Skills SDK, its supported scripting surfaces
 | `agent_config/skills/metamate-checkouts` | Teaches any agent (in a chat, on the phone, in Slack) to place work with `mm-checkout`. |
 | `bin/metamate-skills-sync` | Keeps `agent_config/skills` installed in Metamate settings (create, install, revise, set-stable, uninstall), less `agent_config/skills-metamate-skip.list`, with `agent_config/skills-metamate` replacing same-named skills. State in `~/.local/state/metamate-skills/state.json`. |
 | `agent_config/skills-metamate/phabricator-diff-watch` | The Metamate version of the diff-watch skill: `scripts/diff_watch.py` makes a CI watch and a comments watch per diff with Signals, delivered to the session. |
+| `agent_config/skills-metamate/waiting-without-polling` | The Metamate version of the waiting skill: background tool calls, child settlements, Signals watches, event and timer subscriptions, automations; no sleep loops. |
 | `sync.sh` workspace skill links | Global skills are also linked into `~/checkoutN/.claude/skills`, where hosted Claude Code finds them. A local session lists a skill present at both levels once. |
 | `claude_config/hooks/guardrails.py` | `PreToolUse` hook applying `no_new_environments`, `no_foreground_wait` and `destructive_commands` (Omnigent's `blast_radius` deny tier, plus `sl`/`hg` pushes) to Claude sessions Omnigent does not front. Abstains when `$OMNIGENT` is set. |
 | Orchest `plugin-metamate-bridge` | Orchest workspace/task attention from `agentcloudctl fleet --watch` (in `~/repos/orchest`). |

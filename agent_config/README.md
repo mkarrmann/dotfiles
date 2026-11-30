@@ -140,7 +140,8 @@ every harness:
   the Omnigent-only skills in `skills-metamate-skip.list` stay out, and a
   skill in `skills-metamate/` replaces the same-named one, so a session finds
   the version that works there under the name the global rules use
-  (`phabricator-diff-watch`: Signals watches instead of the Omnigent watcher).
+  (`phabricator-diff-watch` and `waiting-without-polling`: Signals watches and
+  Metamate's own wakes instead of the Omnigent watcher).
   `sync.sh` links nothing from `skills-metamate/`.
 
 Nothing is linked into `~/checkoutN/.claude/skills/` any more: Metamate's
