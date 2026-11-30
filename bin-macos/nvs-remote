@@ -21,9 +21,27 @@ RETRY_DELAY="${NVS_REMOTE_RETRY_DELAY:-3}"
 nvs-clip-listen >/dev/null 2>&1 &
 disown
 
-attach="\$HOME/bin/nvs-attach --prefix $prefix"
+attach="exec \$HOME/bin/nvs-attach --prefix $prefix"
 [[ -z "$title_b64" ]] || attach+=" --title-b64 $title_b64"
 attach+=" $path"
+# An OnDemand clones dotfiles once, when it bootstraps (zshenv.stub), and
+# nothing updates them after. Fast-forward them on every connect, through
+# fwdproxy if need be as the stub does, and re-run sync.sh when they moved, so
+# nvs-attach and every later fix reach a machine bootstrapped before them.
+read -r -d '' update <<'UPDATE'
+if cd "$HOME/dotfiles" 2>/dev/null; then
+  old=$(git rev-parse HEAD 2>/dev/null)
+  timeout 20 git pull -q --ff-only 2>/dev/null ||
+    https_proxy=http://fwdproxy:8080 timeout 20 git pull -q --ff-only 2>/dev/null
+  if [ "$(git rev-parse HEAD 2>/dev/null)" != "$old" ]; then
+    echo "Updating dotfiles here..."
+    ./sync.sh >/dev/null 2>&1
+  fi
+  cd
+fi
+UPDATE
+# Sent encoded: one shell layer here, ET's and zsh's there.
+remote_b64="$(printf '%s\n%s\n' "$update" "$attach" | base64 | tr -d '\n')"
 
 host_resolves() {
   python3 -c 'import socket, sys; socket.getaddrinfo(sys.argv[1], None)' "$host" >/dev/null 2>&1
@@ -33,7 +51,7 @@ while true; do
   printf '\033]0;%s\007' "$prefix: $path"
   echo "Connecting to $host (approve Duo if asked)..."
   NVS_TUNNEL_BOOTSTRAP=v3 x2ssh -et "$host" -r "$NVS_CLIP_PORT:$NVS_CLIP_PORT" \
-    -c "exec zsh -lc '$attach'"
+    -c "exec zsh -lc \"\$(echo $remote_b64 | base64 -d)\""
   # 0: nvim was quit on purpose, and the window's work is done.
   [[ $? -ne 0 ]] || exit 0
   if ! host_resolves; then
