@@ -658,10 +658,10 @@ group_metamate() {
   fresh_calls
   rc=0; run_sw > "$DESK/mm.out" 2>&1 || rc=$?
   check "runs in full and ends clean" "full 0 Done." "$(fast_taken "$DESK/mm.out") $rc $(tail -n 1 "$DESK/mm.out")"
-  check "a workspace whose Metamate window closed gets one" "1 1" \
-    "$(awk -F'\t' '$2 == 8 && $3 == "Google Chrome" && $4 !~ / - Google Chrome/' "$SIM/windows" | wc -l | tr -d ' ') $(calls '--app=https://agentcloud.internalmeta.com/m8$')"
-  check "no other Metamate window opens, and those there stay: two on 3, one on Z" "1|3 3|Z" \
-    "$(calls '--app=')|$(awk -F'\t' '$1 == 4803 || $1 == 4900 { print $2 }' "$SIM/windows" | paste -sd ' ' -)|$(awk -F'\t' '$1 == 4901 { print $2 }' "$SIM/windows")"
+  check "a workspace whose Metamate window closed adopts the spare one on Z rather than opening one" "1 0 8" \
+    "$(awk -F'\t' '$2 == 8 && $3 == "Google Chrome" && $4 !~ / - Google Chrome/' "$SIM/windows" | wc -l | tr -d ' ') $(calls '--app=') $(awk -F'\t' '$1 == 4901 { print $2 }' "$SIM/windows")"
+  check "and the two on 3 stay" "3 3" \
+    "$(awk -F'\t' '$1 == 4803 || $1 == 4900 { print $2 }' "$SIM/windows" | paste -sd ' ' -)"
   # The chrome rows fill workspace 5's slot with the next unclaimed browser window
   # (6's, then 6 takes 7's...), and the last opens one.
   check "workspace 5's Metamate window is not taken for its Chrome window: it stays, and one browser window opens" "5|1" \

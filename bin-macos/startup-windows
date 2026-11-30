@@ -1570,13 +1570,41 @@ metamate_url() {
   printf '%s%s\n' "$METAMATE_ORIGIN" "$session"
 }
 
-# reconcile_metamate_window WS TITLE -- keep a Metamate window already on WS, or
-# open one on metamate_url WS and move it there.
+# metamate_spare_window -> a Metamate window no row needs where it is: one on Z,
+# else the newest of a workspace's second and later ones. Chrome can bring its
+# standalone windows back after a restart, all on whichever workspace has focus;
+# a row adopts those before opening more.
+metamate_spare_window() {
+  aerospace list-windows --all --json --format '%{window-id}%{workspace}%{app-name}%{window-title}' 2>/dev/null \
+    | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" --arg t3title "$T3_ANY_TITLE_PATTERN" \
+      --argjson t3ids "$(t3_window_ids_json)" --arg browser "$CHROME_BROWSER_TITLE_PATTERN" --arg sweep "$SWEEP_WORKSPACE" '
+      [ .[] | select(
+          ."app-name" == $app and
+          ((.["window-title"] // "") | test($invalid) | not) and
+          ((.["window-title"] // "") | test($t3title) | not) and
+          ((.["window-title"] // "") | test($browser) | not) and
+          (.["window-id"] | IN($t3ids[]) | not)
+      ) ]
+      | ([ .[] | select(.workspace == $sweep) ] | sort_by(.["window-id"])) as $swept
+      | ([ group_by(.workspace)[] | select(.[0].workspace != $sweep) | sort_by(.["window-id"]) | .[1:][] ]
+         | sort_by(.["window-id"]) | reverse) as $extra
+      | ($swept + $extra)[0]["window-id"] // empty'
+}
+
+# reconcile_metamate_window WS TITLE -- keep a Metamate window already on WS,
+# else adopt a spare one, else open one on metamate_url WS; move it there.
 reconcile_metamate_window() {
   local ws="$1" title="$2" wid url before_snapshot
   wid=$(metamate_window_ids "$ws" | head -n 1) || wid=""
   if [[ -n "$wid" ]]; then
     echo "[$title] keeping Metamate window $wid"
+    return 0
+  fi
+  wid=$(metamate_spare_window) || wid=""
+  if [[ -n "$wid" ]]; then
+    echo "[$title] adopting spare Metamate window $wid"
+    aerospace move-node-to-workspace --window-id "$wid" "$ws" 2>/dev/null || true
+    SNAPSHOT=$(snapshot_windows)
     return 0
   fi
   url=$(metamate_url "$ws")

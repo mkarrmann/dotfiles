@@ -27,7 +27,7 @@ extract_fn() {
     p && $0 == "}" { exit }
   ' "$STARTUP"
 }
-for fn in metamate_window_ids metamate_sessions metamate_url reconcile_metamate_window wait_for_new_window \
+for fn in metamate_window_ids metamate_spare_window metamate_sessions metamate_url reconcile_metamate_window wait_for_new_window \
           window_ids_for_app snapshot_windows chrome_id_is_claimed claim_chrome_window \
           find_valid_unclaimed_chrome_window find_valid_unclaimed_chrome_window_on_workspace \
           workspace_has_claimed_chrome_window find_chrome_by_title stray_window_ids; do
@@ -35,7 +35,7 @@ for fn in metamate_window_ids metamate_sessions metamate_url reconcile_metamate_
   [[ -n "$body" ]] || { echo "could not extract $fn" >&2; exit 1; }
   eval "$body"
 done
-eval "$(grep -E '^(CHROME_APP|METAMATE_APP_PATTERN|CHROME_BROWSER_TITLE_PATTERN|METAMATE_ORIGIN|CHROME_INVALID_TITLE_PATTERN|T3_ANY_TITLE_PATTERN|OMNIGENT_APP|WS11_WORKSPACE)=' "$STARTUP")"
+eval "$(grep -E '^(SWEEP_WORKSPACE|CHROME_APP|METAMATE_APP_PATTERN|CHROME_BROWSER_TITLE_PATTERN|METAMATE_ORIGIN|CHROME_INVALID_TITLE_PATTERN|T3_ANY_TITLE_PATTERN|OMNIGENT_APP|WS11_WORKSPACE)=' "$STARTUP")"
 T3_BROWSER="Brave Browser"
 METAMATE_LIST_TIMEOUT=10
 METAMATE_SESSIONS_CACHE="$TMP/metamate-sessions.json"
@@ -125,6 +125,7 @@ echo "== a metamate row's window, on a model of Chrome's windows =="
 aerospace() {
   case "$1" in
     list-windows)
+      [[ "$2" == --workspace ]] || set -- "$1" --all
       jq -Rn --arg scope "$2" --arg ws "${3:-}" '[inputs | split("\t")
         | {"window-id": (.[0] | tonumber), workspace: .[1], "app-name": .[2], "window-title": .[3]}]
         | if $scope == "--workspace" then map(select(.workspace == $ws)) else . end' "$SIM/windows" ;;
@@ -176,11 +177,24 @@ reconcile_metamate_window 6 "Metamate: ws6" > "$TMP/out" 2>&1
 check "one with two keeps both, opening none" "61 62|" "$(metamate_on 6)|$(cat "$SIM/opened")"
 
 sim_reset
-win 90 Z "Google Chrome" "Session older - Me"
 SIM_RESTORE=1 reconcile_metamate_window 5 "Metamate: ws5" > "$TMP/out" 2>&1
 check "the new window is told from a browser window Chrome restores at the same moment" "502|501 1" \
   "$(metamate_on 5)|$(awk -F'\t' '$1 == 501 { print $1, $2 }' "$SIM/windows")"
-check "and one elsewhere stays where it is" "90" "$(metamate_on Z)"
+
+sim_reset
+win 90 Z "Google Chrome" "Session older - Me"
+reconcile_metamate_window 5 "Metamate: ws5" > "$TMP/out" 2>&1
+check "a spare one on Z is adopted rather than a new one opened" "90|" "$(metamate_on 5)|$(cat "$SIM/opened")"
+
+sim_reset
+win 11 1 "Google Chrome" "Session a - Me"
+win 12 1 "Google Chrome" "Session b - Me"
+win 13 1 "Google Chrome" "Session c - Me"
+reconcile_metamate_window 1 "Metamate: ws1" > /dev/null 2>&1
+reconcile_metamate_window 4 "Metamate: ws4" > /dev/null 2>&1
+reconcile_metamate_window 5 "Metamate: ws5" > /dev/null 2>&1
+check "windows Chrome restored onto one workspace are shared out, none opened" "11|13|12|" \
+  "$(metamate_on 1)|$(metamate_on 4)|$(metamate_on 5)|$(cat "$SIM/opened")"
 
 sim_reset
 SIM_NO_WINDOW=1 reconcile_metamate_window 4 "Metamate: ws4" > "$TMP/out" 2>&1
