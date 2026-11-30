@@ -190,11 +190,11 @@ anything.
 | WS  | Contents                                                 |
 | --- | -------------------------------------------------------- |
 | 1   | local terminal (bare nvim) + Chrome + Omnigent + T3 Code |
-| 2   | nvim in `~/dotfiles` + Chrome + Omnigent + T3 Code       |
-| 3   | nvim in `~/dev/orchest` + Chrome + Omnigent + T3 Code    |
-| 4   | nvim in `~/repos/omnigent` + Chrome + Omnigent + T3 Code |
-| 5   | nvim in `~/work/presto` + Chrome + Omnigent + T3 Code    |
-| 6   | nvim in `~/gatech` + Chrome + Omnigent + T3 Code         |
+| 2   | nvim in `~/dotfiles` + Chrome + T3 Code                  |
+| 3   | nvim in `~/dev/orchest` + Chrome + T3 Code               |
+| 4   | nvim in `~/repos/omnigent` + Chrome + T3 Code            |
+| 5   | nvim in `~/work/presto` + Chrome + T3 Code               |
+| 6   | nvim in `~/gatech` + Chrome + T3 Code                    |
 | 9   | second-monitor dashboard (Obsidian, Orchest Overview at 30%) |
 | Z   | overflow / stray sweep (`$mod+z`)              |
 
