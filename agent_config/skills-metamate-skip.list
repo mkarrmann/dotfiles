@@ -3,3 +3,8 @@
 # skill goes in agent_config/skills-metamate instead.
 
 watch-anything
+omnigent-math-output
+omnigent-models
+omnigent-sessions
+omnigent-subagents
+omnigent-visual-output
