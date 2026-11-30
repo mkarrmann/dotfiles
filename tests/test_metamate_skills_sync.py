@@ -59,6 +59,15 @@ class AllSkillsTest(unittest.TestCase):
             sync.all_skills(d)
 
 
+class InstructionsTest(unittest.TestCase):
+    def test_set_again_only_when_the_text_changed(self):
+        import hashlib
+        recorded = hashlib.sha256(b"be concise").hexdigest()
+        self.assertFalse(sync.instructions_stale("be concise", recorded))
+        self.assertTrue(sync.instructions_stale("be concise!", recorded))
+        self.assertTrue(sync.instructions_stale("be concise", None))
+
+
 class FilesTest(unittest.TestCase):
     def test_skill_files_skip_dot_and_cache_dirs_and_name_follows_alias(self):
         d = Path(tempfile.mkdtemp())
