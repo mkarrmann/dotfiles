@@ -430,10 +430,12 @@ check "pane lands on workspace 8" "obsidian.stub[sw:8:obsidian.stub]" "$(ws_orde
 check "workspace 8 is not stacked like a standard workspace" "0" "$(ws_stacked 8)"
 check "standard workspaces unaffected" "3" "$(ws_stacked 1)"
 
-# ── 9. Orchest sidebar, late windows, keyboard moves ───────────────────
-# The sidebar is a foot window titled the way Orchest titles its workspace
-# windows; the arranger and the sweep only ever look at that title and mark.
-echo "== Orchest sidebar =="
+# ── 9. Orchest windows, late windows, keyboard moves ───────────────────
+# The stub is a foot window titled the way Orchest titles its workspace
+# windows. startup-windows no longer opens sidebars, so it sweeps one, stale
+# sidebar mark and all; the arranger's sidebar branch is dormant but still
+# exercised below by arranging directly.
+echo "== Orchest workspace windows are swept =="
 reset_windows; layout_main
 run_startup; rc=$?
 check "setup: fresh build" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/run.log"
@@ -442,16 +444,22 @@ swaymsg "[app_id=Omnigent.stub1] focus" >/dev/null
 foot --app-id=orchest.stub --title='Workspace — Orchest [abcd0001]' sleep 600 >/dev/null 2>&1 &
 for _ in $(seq 1 20); do [[ -n "$(id_by_app orchest.stub)" ]] && break; sleep 0.25; done
 sid=$(id_by_app orchest.stub)
-check "setup: the sidebar stub is on workspace 1, unmarked" "1" "$(ws_of_id "$sid")"
+check "setup: the Orchest stub is on workspace 1" "1" "$(ws_of_id "$sid")"
+swaymsg "[con_id=$sid] mark --add sw:1:orchest" >/dev/null
 swaymsg "workspace 2" >/dev/null
 run_startup; rc=$?
 check "exits 0" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/run.log"
-check "an unmarked Orchest window is not swept" "1" "$(ws_of_id "$sid")"
+check "an Orchest workspace window is swept" "Z" "$(ws_of_id "$sid")"
+check "and its stale sidebar mark removed" "" "$(marks_of "$sid")"
+check "workspace 1 is a bare stack" "h[stacked[sway-ws.term.alpha google-chrome.stub1 Omnigent.stub1]]" "$(ws_shape 1)"
+
+echo "== dormant: arrange-workspaces still builds sidebar | stack =="
+swaymsg "[con_id=$sid] move container to workspace 1" >/dev/null
+swaymsg "[con_id=$sid] mark --add sw:1:orchest" >/dev/null
+run_arrange 1; rc=$?
+check "exits 0" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/arrange.log"
 check "workspace 1 is sidebar | stack" "h[orchest.stub stacked[sway-ws.term.alpha google-chrome.stub1 Omnigent.stub1]]" "$(ws_shape 1)"
 check "the sidebar keeps the 300px floor on a 1920px output" "300" "$(ws_sidebar_width 1)"
-swaymsg "[con_id=$sid] mark --add sw:1:orchest" >/dev/null
-run_startup
-check "a marked sidebar survives a re-run in place" "h[orchest.stub stacked[sway-ws.term.alpha google-chrome.stub1 Omnigent.stub1]]" "$(ws_shape 1)"
 
 echo "== a window opened beside the sidebar joins the stack (sway-auto-stack) =="
 SWAY_WINDOWS_LAYOUT="$TMP/layout.sh" "$ROOT/bin-linux/sway-auto-stack" >"$TMP/auto-stack.log" 2>&1 &
@@ -492,7 +500,7 @@ check "and joined workspace 2's stack, after its own windows" "h[stacked[sway-ws
 check "workspace 1 is still sidebar | stack" "h[orchest.stub stacked[sway-ws.term.alpha Omnigent.stub1]]" "$(ws_shape 1)"
 check "focus stayed on the source workspace" "1" "$(focused_ws)"
 run_startup
-check "the next rebuild brings the claimed window home" "orchest.stub[sw:1:orchest] -> $WS1_EXPECT" "$(ws_order 1)"
+check "the next rebuild brings the claimed window home (and sweeps the sidebar)" "$WS1_EXPECT" "$(ws_order 1)"
 check "and workspace 2 is back to its own three" "3" "$(ws_stacked 2)"
 swaymsg "workspace 1" >/dev/null; swaymsg "[con_id=$cid] focus" >/dev/null
 SWAY_WINDOWS_LAYOUT="$TMP/layout.sh" "$ROOT/bin-linux/sway-move-to-workspace" Z >"$TMP/move.log" 2>&1

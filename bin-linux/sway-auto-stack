@@ -61,6 +61,7 @@ adopt() {
   [[ "$(jq -r .floating <<< "$info")" == false ]] || return 0
   [[ "$(jq -r .in_stack <<< "$info")" == false ]] || return 0
   [[ "$(jq -r .stack <<< "$info")" != null ]] || return 0
+  # Dormant: startup-windows no longer opens Orchest sidebars.
   [[ ! "$(jq -r .title <<< "$info")" =~ $ORCHEST_SIDEBAR_TITLE_RE ]] || return 0
   is_orchest_process "$(jq -r .pid <<< "$info")" && return 0
   ws=$(jq -r .ws <<< "$info")

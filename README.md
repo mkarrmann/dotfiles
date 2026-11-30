@@ -198,16 +198,16 @@ anything.
 | 9   | second-monitor dashboard (Obsidian, Orchest Overview at 30%) |
 | Z   | overflow / stray sweep (`$mod+z`)              |
 
-Each standard workspace is laid out as `[ Orchest sidebar | stack ]`: the
-Orchest workspace window on the left at 12% of the output (300px floor), and
-every other window in one `stacking` container (sway's vertical accordion)
-ordered terminal, Chrome, Omnigent, T3 Code, then anything moved there by hand.
+Each standard workspace is laid out as one `stacking` container (sway's
+vertical accordion) ordered terminal, Chrome, Omnigent, T3 Code, then anything
+moved there by hand. (The arranger can still put an Orchest sidebar on the
+left, but startup-windows no longer opens one; that branch is dormant.)
 The T3 Code window is a Chrome app window on the desktop's one T3 Code server,
 opened only while `t3@desktop` is enabled; its new threads start in the
 workspace's project, and its sidebar lists every project; see
 `docs/t3code-omnigent.md`. Orchest
-is launched and its windows claimed by `bin-linux/orchest-open-workspaces`, the
-counterpart of the Mac script of the same name. The stack layout is one
+is launched and its Overview claimed by `bin-linux/orchest-open-workspaces`,
+the counterpart of the Mac script of the same name. The stack layout is one
 constant (`STACK_LAYOUT` in `bin-linux/sway-windows-lib.sh`); `tabbed` is the
 alternative if the stacked title rows grate.
 
@@ -262,14 +262,12 @@ supplies what AeroSpace does not:
   the sidebar, `bin-linux/sway-auto-stack` (started by `sway_config`, one per
   compositor) moves it into the stack, which the arranger marks
   `sw:<ws>:stack`. This is the Mac's auto-accordion, event-driven.
-- The Orchest sidebar is claimed as `sw:<ws>:orchest`; the sweep also spares
-  any window titled `Orchest [` so a sidebar that arrived after the pass is
-  not parked on Z (which would teach Orchest that Z is its workspace). Under
-  sway the app is an XWayland client with class `@orchest/desktop` and one pid
-  for every window; its Overview window (title `Orchest`, no id) opens on the
-  focused workspace at launch and is swept to Z like any stray. The prod build
-  is launched as the checkout's own `node_modules/.bin/electron` and the CLI
-  as `node apps/cli/bin/orchest.js`: sway's exec environment has no `pnpm` on
+- Orchest workspace windows (titled `... Orchest [<id>]`) are not opened, and
+  the sweep parks any on Z like other strays. Under sway the app is an
+  XWayland client with class `@orchest/desktop` and one pid for every window;
+  its Overview window (title `Orchest`, no id) opens on the focused workspace
+  at launch. The prod build is launched as the checkout's own
+  `node_modules/.bin/electron`: sway's exec environment has no `pnpm` on
   PATH. An Orchest failure is a warning; everything else is still swept and
   laid out. Electron's default File/Edit/View menu bar is suppressed in the
   Orchest checkout itself (`Menu.setApplicationMenu(null)`, apps/desktop

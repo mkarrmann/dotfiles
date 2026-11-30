@@ -266,8 +266,8 @@ check "dashboard panes follow DASHBOARD_ORDER, not window id" \
   "40 39" "$(DASHBOARD_ORDER="obsidian orchest-overview" ordered_ids "$DASH_SNAP" 9 | tr '\n' ' ' | sed 's/ $//')"
 check "without an order, dashboard panes fall back to window id" \
   "39 40" "$(DASHBOARD_ORDER="" ordered_ids "$DASH_SNAP" 9 | tr '\n' ' ' | sed 's/ $//')"
-check "the sweep spares Orchest windows by title, marked or not" \
-  "20 21 24 25" "$(stray_window_ids "$SIDE_SNAP" '^1$' "" "" "$ORCHEST_SIDEBAR_TITLE_RE" | sort -n | tr '\n' ' ' | sed 's/ $//')"
+check "the sweep takes Orchest workspace windows too, even one holding a stale sidebar mark" \
+  "20 21 22 23 24 25" "$(stray_window_ids "$SIDE_SNAP" '^1$' "" "" | sort -n | tr '\n' ' ' | sed 's/ $//')"
 
 echo "== ghostty app_id validity =="
 # ghostty silently falls back to com.mitchellh.ghostty on an invalid class, so

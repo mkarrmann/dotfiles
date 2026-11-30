@@ -86,6 +86,9 @@ STACK_LAYOUT="${STACK_LAYOUT:-stacking}"
 SIDEBAR_PERCENT="${SIDEBAR_PERCENT:-12}"
 SIDEBAR_MIN_WIDTH="${SIDEBAR_MIN_WIDTH:-300}"
 
+# NOTE: dormant. startup-windows no longer opens Orchest sidebars (the sweep
+# sends any to the overflow workspace), so arrange-workspaces only ever finds
+# no sidebar and builds the bare stack. The sidebar support is kept for now.
 # The sidebar is claimed by the mark sw:<ws>:orchest like any other slot. Its
 # window title is the fallback identity: Orchest names every workspace window
 # "... Orchest [<8-char id>]" (packages/ui/src/TimerWidget.tsx), which is also
@@ -388,7 +391,7 @@ unclaimed_window_id() {
      | sort_by(.id) | first | .id // empty"
 }
 
-# stray_window_ids SNAPSHOT MANAGED_WS_REGEX KEEP_MARKS KEEP_APP_IDS [KEEP_TITLE_RE]
+# stray_window_ids SNAPSHOT MANAGED_WS_REGEX KEEP_MARKS KEEP_APP_IDS
 # -> ids to sweep. KEEP_MARKS and KEEP_APP_IDS are newline-separated lists of
 # the claims the CURRENT table declares.
 #
@@ -397,14 +400,9 @@ unclaimed_window_id() {
 # prefix" instead meant a slot deleted from the table -- or a terminal slot
 # renamed -- left its old window in the layout forever, because nothing ever
 # compared a claim against what the table says today.
-#
-# KEEP_TITLE_RE exempts windows by title. An Orchest sidebar is claimed by mark
-# once orchest-open-workspaces has matched it to its workspace, but one that
-# appeared after that pass, or on a run where Orchest failed, has no mark yet;
-# sweeping it to Z would also teach Orchest a wrong desktopWorkspaceId.
 stray_window_ids() {
-  local snapshot="$1" managed_re="$2" keep_marks="$3" keep_app_ids="$4" keep_title_re="${5:-}"
-  echo "$snapshot" | jq -r --arg managed "$managed_re" --arg title_re "$keep_title_re" \
+  local snapshot="$1" managed_re="$2" keep_marks="$3" keep_app_ids="$4"
+  echo "$snapshot" | jq -r --arg managed "$managed_re" \
       --arg marks "$keep_marks" --arg apps "$keep_app_ids" '
     ($marks | split("\n") | map(select(. != ""))) as $keepm
     | ($apps | split("\n") | map(select(. != ""))) as $keepa
@@ -412,7 +410,6 @@ stray_window_ids() {
           | select(any(.marks[]; . as $m | $keepm | index($m)) | not)
           | (.app_id // "") as $a
           | select(($keepa | index($a)) | not)
-          | select($title_re == "" or ((.title // "") | test($title_re) | not))
           | .id'
 }
 

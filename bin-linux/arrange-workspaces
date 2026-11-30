@@ -13,6 +13,9 @@ set -euo pipefail
 #                         splitv), in DASHBOARD_ORDER, sized by DASHBOARD_WIDTHS.
 #   sweep workspace     -> left alone.
 #
+# NOTE: startup-windows no longer opens Orchest sidebars, so [ stack ] is the
+# path taken on standard workspaces; the sidebar branch is dormant.
+#
 # The Linux counterpart of bin-macos/arrange-workspaces, and still a fraction
 # of its size, because every step here is a criteria-addressed sway command:
 # nothing is focused, no workspace is switched, nothing is navigated by
