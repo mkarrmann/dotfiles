@@ -92,6 +92,7 @@ Do Not's:
 - DO NOT use present tense or words like "today" to describe our design when comparing it to alternatives (e.g. what exists in production now). This is typically unclear.
 - DO NOT use pronouns (e.g. it) or obscure symbols to reference things from another sentence. In each sentence/bullet, assume they've forgotten almost everything that came before and what we're referencing, and structure the sentence to make it clear. If doing this requires a complex sentence structure, then you should consider using a table or diagram instead.
 - DO NOT explicitly mention that the status of our work is in progress, or something to that effort, in a doc. That is almost always implied by the doc.
+- DO NOT explicitly mention "work to do" and include things like "land the diffs". Similarly, that is implied and doesn't need to be spelled out.
 
 ## Iterating
 
