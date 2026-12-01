@@ -92,6 +92,16 @@ Do Not's:
 - DO NOT use present tense or words like "today" to describe our design when comparing it to alternatives (e.g. what exists in production now). This is typically unclear.
 - DO NOT use pronouns (e.g. it) or obscure symbols to reference things from another sentence. In each sentence/bullet, assume they've forgotten almost everything that came before and what we're referencing, and structure the sentence to make it clear. If doing this requires a complex sentence structure, then you should consider using a table or diagram instead.
 
+## Iterating
+
+We will iterate on the doc together. When I give feedback, always reflect upon the full scope of the feedback.
+
+Do not just make the minimal change which literally addresses the specific point I made. Instead, consider whether we should restructure a broader part of the doc to make the point clear, or if the same feedback applies somewhere else.
+
+e.g. if I tell you that a point is bad, don't just remove the point and move on. Should you restructure the section so that it flows better now that the point is removed? Do you reference that point elsewhere in the doc, and that now also needs to be updated?
+
+Do no be lazy when responding to me feedback. Take is seriously and act appropriately.
+
 ## Short, clear sentences!
 
 Make your sentences short and clear! I will murder you if you don't.
