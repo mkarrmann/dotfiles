@@ -100,10 +100,6 @@ If live activation or verification would be useful:
 
 Never modify or terminate a process that the agent did not start during the current turn.
 
-### New working copies and build environments
-
-Work in the working copy the session started in. Creating a new working copy or build environment — a worktree, a fresh clone, a new container or VM, or a separate build cache, daemon, or output directory — requires my explicit approval first. "Isolation" is not a reason on its own. If you think one is warranted, for example because parallel agents would clobber each other or the task needs a different revision, stop and propose it: why, what it costs, and how you will clean it up. Then wait. Approval covers that one environment, and you remove it when the task is done. Workspace instructions may name a cheap, already-provisioned way to create one without asking (for Meta checkouts, `wt add`); follow those, and still remove it when done.
-
 ## Do's
 
 - Before waiting for a build, job, deployment, or other changing condition, use the `waiting-without-polling` skill. Bias toward completion notifications, event subscriptions, or quiet background observers instead of repeatedly asking the model to check status. Prefer harness-native equivalents when their event coverage, lifetime, and latency fit the task; Omnigent's custom watcher is useful for persistent waits and specialized Meta CI/review feedback, not mandatory for every wait. A scheduled model check is still model polling. After arranging notification, continue other work or finish the turn; cancel observers when their task is done. Phabricator-specific follow-up remains covered by the Meta workspace instructions.
