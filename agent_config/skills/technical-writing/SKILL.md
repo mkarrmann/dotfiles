@@ -70,6 +70,20 @@ Use the platform's real footnote feature wherever one exists. Never fake one wit
 
 A full-body `replace` deletes the footnotes, so redo these steps after every one. Apply deletions from the end of the doc backwards, so earlier indices stay valid within a batch.
 
+## Misc Do's and Dont's
+
+- DO add a line break prior to every Header 1 and Header 2 denoting a section.
+- DO be consistent with your formatting throughout. e.g. if you bold some cells of table, but not others, readers are likely assume that is intentional and there's meaning to it. Ensure you're consistent with these things and that your patterns reflect intended semantics.
+- DO liberally include links.
+- DO properly include mermaid diagrams, exactly when a diagram more clearly conveys the information than raw text.
+- DO use actual Google Docs footnotes for your footnotes.
+- DO use separate Google Docs Document tabs for optional sections and appendices. Name the main tab "Main doc".
+- DO NOT number your sections/headers (e.g. 1. Introduction).
+- DO NOT introduce and/or use arbitrary terminology, labels, lingo, or acronyms which the reader isn't likely to already know.
+- DO NOT include any direct references which are specific to our conversations. Remember that such docs are for an external audience, and they don't care about how our discussion went. In particular, don't arbitrarily leave around mentions about what we haven't decided yet, unless that section of the doc explicitly aims to communication decision points we haven't yet made.
+- DO NOT include an "Open Questions" section without explicitly asking me. Instead, ask these questions to me directly, outside of the doc.
+- DO NOT use present tense or words like "today" to describe our design when comparing it to alternatives (e.g. what exists in production now). This is typically unclear.
+- DO NOT use pronouns (e.g. it) or obscure symbols to reference things from another sentence. In each sentence/bullet, assume they've forgotten almost everything that came before and what we're referencing, and structure the sentence to make it clear. If doing this requires a complex sentence structure, then you should consider using a table or diagram instead.
 
 ## Short, clear sentences!
 
