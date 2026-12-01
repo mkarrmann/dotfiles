@@ -72,13 +72,20 @@ A full-body `replace` deletes the footnotes, so redo these steps after every one
 
 ## Misc Do's and Dont's
 
+
+Do's:
+
 - DO add a line break prior to every Header 1 and Header 2 denoting a section.
 - DO be consistent with your formatting throughout. e.g. if you bold some cells of table, but not others, readers are likely assume that is intentional and there's meaning to it. Ensure you're consistent with these things and that your patterns reflect intended semantics.
 - DO liberally include links.
 - DO properly include mermaid diagrams, exactly when a diagram more clearly conveys the information than raw text.
 - DO use actual Google Docs footnotes for your footnotes.
 - DO use separate Google Docs Document tabs for optional sections and appendices. Name the main tab "Main doc".
-- DO NOT number your sections/headers (e.g. 1. Introduction).
+- DO remember that "how much time we spent discussing and/or iterating on" a given topic has nothing to do with how important it is, or how much space it consumes in a document. Often the part we discussed the most deserves 0 or 1 lines in the doc. Remember to focus on the actual point we're trying to communicate to readers, not document our discussions.
+
+Do Not's:
+
+- DO NOT number your sections/headers (e.g. 1. Introduction). 1 lines
 - DO NOT introduce and/or use arbitrary terminology, labels, lingo, or acronyms which the reader isn't likely to already know.
 - DO NOT include any direct references which are specific to our conversations. Remember that such docs are for an external audience, and they don't care about how our discussion went. In particular, don't arbitrarily leave around mentions about what we haven't decided yet, unless that section of the doc explicitly aims to communication decision points we haven't yet made.
 - DO NOT include an "Open Questions" section without explicitly asking me. Instead, ask these questions to me directly, outside of the doc.
