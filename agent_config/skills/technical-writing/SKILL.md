@@ -34,20 +34,25 @@ d) How to concisely structure the doc to help the reader most easily understand 
 
 Explicitly ask yourself and consider these questions. You may or may not ask me specific followup questions to fill in these gaps. Sometimes I want you to try to one-shot the doc, sometimes I want us to treat this as an iterative discussion. Please work with me here.
 
+Then, create `outline.md`, usually following the outline we discussed. Begin by explaining the key things we hope to convey to the reader in the entire doc. Break down the sections of doc, and discuss what message we hope to convey to the reader. Remember that this is different than actually writing the doc which conveys the message. This is actually the most important step! Don't include any specific facts or figures in the outline, just stay focused on documenting the outline and overall point. The purpose of this step is to document what our goals are for the doc, and to find the structure of the doc which cohesively accomplishes our goals.
+
 Then, fill in the gaps of the structure and write the doc. Be brutally concise. If you're not cutting so much that it emotionally hurts, then you haven't even begun the true process. Get to the fucking point and make the point clear. Obsess over that and that alone, and don't let your desire for clever and punchy prose get in your own way.
 
 Finally, re-read only the TL;DR and the headings. If the point doesn't land from those alone, restructure before polishing anything else.
 
 ## Where the work lives
 
-Everything starts as local markdown, in `~/writing/<short-slug>/`:
+Everything starts as local markdown files:
 
 - `slop.md`: the slop doc.
+- `outline.md` the outline doc.
 - `doc.md`: the real doc.
 
 Tell me the paths when you create them.
 
 Never publish anywhere yourself (Google Docs, wiki, Workplace, etc.) until I explicitly grant permission to promote that specific doc. Once it's promoted, the Google Doc is the source of truth: keep iterating there, and stop editing `doc.md` unless I say otherwise.
+
+As we iterate, you must keep all files up to date. I generally will only provide direct feedback on `doc.md`, but you should make changes to all 3, e.g. if I ask you to compile additional information then ensure it's in `slop.md`, if I ask you to restructure or refocus something then ensure that's reflected in `outline.md`.
 
 ## Other notes
 
