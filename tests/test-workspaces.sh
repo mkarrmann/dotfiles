@@ -101,7 +101,7 @@ sw_rows="$(sed -n '/^WORKSPACES=($/,/^)/p' "$STARTUP" | grep -oE '"[^"]*"' | tr 
 # Every declared workspace needs an omnigent slot, or it never gets a window to
 # pin and silently keeps the app-global default.
 declared_ws="$(jq -r '.workspaces[].workspace' <<< "$table" | sort -u)"
-omnigent_ws="$(awk -F'|' '$2 == "omnigent" { print $1 }' <<< "$sw_rows" | sort -u)"
+omnigent_ws="$(awk -F'|' '$2 == "omnigent" { print ($4 != "" ? $4 : $1) }' <<< "$sw_rows" | sort -u)"
 if [[ "$declared_ws" == "$omnigent_ws" ]]; then
   pass "every declared workspace has an omnigent slot"
 else

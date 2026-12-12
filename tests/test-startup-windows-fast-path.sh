@@ -497,11 +497,13 @@ new_desktop "$DESK"
 fresh_calls
 run_sw > "$DESK/run.out" 2>&1 || true
 check "runs in full" "full" "$(fast_taken "$DESK/run.out")"
-check "reconciling the rows" "yes" "$(grep -q '\[Chrome: ws3\]' "$DESK/run.out" && grep -q '\[T3: ws1\] assigning T3 Code window' "$DESK/run.out" && grep -q '\[Omnigent: ws1\] pinning workspace 1 to local' "$DESK/run.out" && echo yes || echo no)"
-check "with one Omnigent window, on 1: the others are swept" "1 Z Z Z Z Z Z Z" \
+check "reconciling the rows" "yes" "$(grep -q '\[Chrome: ws3\]' "$DESK/run.out" && grep -q '\[T3: ws1\] assigning T3 Code window' "$DESK/run.out" && grep -q '\[Omnigent: ws1\] pinning workspace 9 to local' "$DESK/run.out" && echo yes || echo no)"
+check "with one Omnigent window, on 9: the others are swept" "9 Z Z Z Z Z Z Z" \
   "$(awk -F'\t' '$1 == 696 { a = $2 } $1 >= 6902 && $1 <= 6908 { b[$1] = $2 } END { printf "%s", a; for (i = 6902; i <= 6908; i++) printf " %s", b[i] }' "$SIM/windows")"
 check "and pinned alone" "0" "$(grep -c '\[Omnigent: ws[2-8]\]' "$DESK/run.out" || true)"
-check "laying out workspaces 1-8 and T" "1" "$(calls 'arrange-workspaces 1 2 3 4 5 6 7 8 T')"
+check "with workspace 1's T3 Code window and Todoist on 9" "9 9" \
+  "$(awk -F'\t' '$1 == 4701 { a = $2 } $1 == 85 { b = $2 } END { printf "%s %s", a, b }' "$SIM/windows")"
+check "laying out workspaces 1-9 and T" "1" "$(calls 'arrange-workspaces 1 2 3 4 5 6 7 8 9 T')"
 metamate_windows() { awk -F'\t' '$3 == "Google Chrome" && $4 !~ / - Google Chrome/ { print $2 }' "$SIM/windows" | sort | paste -sd ' ' -; }
 check "keeping workspaces 1-7's Metamate windows and opening one for 8, standalone on its newest session" \
   "1 2 3 4 5 6 7 8|1|1|1" \
@@ -527,11 +529,11 @@ group_steady() {
   check "launching Orchest" "1" "$(calls 'orchest-open-workspaces --prod')"
   check "arranging workspace 11" "1" "$(calls 'arrange-workspaces --ensure-windows 11')"
   check "syncing T3 Code's client settings" "1" "$(calls 't3-client-settings')"
-  check "but not laying out workspaces 1-8 and T" "0" "$(calls 'arrange-workspaces 1 2')"
+  check "but not laying out workspaces 1-9 and T" "0" "$(calls 'arrange-workspaces 1 2')"
   check "only checking their splits (a monitor unplugged and back changes nothing else)" "1" \
-    "$(calls 'arrange-workspaces --splits 1 2 3 4 5 6 7 8 T')"
+    "$(calls 'arrange-workspaces --splits 1 2 3 4 5 6 7 8 9 T')"
   check "moving no window but onto the workspace it is on (the tunnel checks before, Omnigent's pins)" \
-    "aerospace move 201 T|aerospace move 204 T|aerospace move 696 1" "$(grep 'aerospace move' "$SIM/calls" | sort | paste -sd '|' -)"
+    "aerospace move 201 T|aerospace move 204 T|aerospace move 696 9" "$(grep 'aerospace move' "$SIM/calls" | sort | paste -sd '|' -)"
   check "nor listing T3 Code's windows again" "0" "$(calls 't3-window-scope --list-windows')"
   check "leaving the digest as it was" "$recorded" "$(cat "$STEADY")"
   [[ "$(fast_taken "$DESK/run2.out")" == fast ]] || { echo "--- run output:"; cat "$DESK/run2.out"; } >&2

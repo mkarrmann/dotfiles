@@ -218,12 +218,15 @@ trap 'exit 143' TERM
 #   ghostty:  ws|ghostty|title|title_match|workdir|command
 #   cmux:     ws|cmux|title|title_match
 #   chrome:   ws|chrome|title
-#   omnigent: ws|omnigent|title
-#   t3:       ws|t3|title   (a window on its host's T3 Code server, the Mac's for a local workspace, from bin-macos/workspaces)
+#   omnigent: ws|omnigent|title[|table_ws]
+#   t3:       ws|t3|title[|table_ws]   (a window on its host's T3 Code server, the Mac's for a local workspace, from bin-macos/workspaces)
+#   app:      ws|app|title|app_name   (an app's windows, launched if it is not running; e.g. Todoist)
 #   metamate: ws|metamate|title   (a standalone Chrome window on Metamate: the workspace's newest session
 #             on its host and checkout, from agentcloudctl, else the inbox; one already on ws is kept)
 # title_match is a regex used to find existing windows in AeroSpace.
-# ws is the AeroSpace workspace to place the window in.
+# ws is the AeroSpace workspace to place the window in. table_ws is the
+# bin-macos/workspaces row whose origin and T3 Code project the window takes,
+# when that is not ws (default: ws).
 # Multiple entries can share a workspace (accordion layout toggles between them).
 # Stray windows are swept to workspace "Z".
 # Workspace 1's Neovim listens on a socket of its own, which
@@ -231,9 +234,10 @@ trap 'exit 143' TERM
 WORKSPACES=(
   "1|ghostty|Local MacOS|^Local MacOS$|~|while true; do rm -f ~/.local/state/nvim-local-macos.sock; nvim --listen ~/.local/state/nvim-local-macos.sock --cmd 'set title titlestring=Local\\ MacOS'; sleep 0.5; done"
   "1|chrome|Chrome: ws1"
-  "1|omnigent|Omnigent: ws1"
-  "1|t3|T3: ws1"
   "1|metamate|Metamate: ws1"
+  "9|omnigent|Omnigent: ws1|1"
+  "9|t3|T3: ws1|1"
+  "9|app|Todoist|Todoist"
   # --range: the hubs' fixed local port blocks in bin-macos/nvs-open.
   "T|ghostty|FTW: tunnels|FTW.*tunnels|~|nvs-tunnels devvm36111.ftw0.facebook.com --range 31000 FTW-checkout1:~/checkout1 FTW-checkout2:~/checkout2 FTW-checkout3:~/checkout3"
   "T|ghostty|CCO: tunnels|CCO.*tunnels|~|nvs-tunnels devvm20365.cco0.facebook.com --range 30000 CCO-checkout1:~/checkout1 CCO-checkout2:~/checkout2 CCO-checkout3:~/checkout3 CCO-checkout4:~/checkout4"
@@ -1347,13 +1351,13 @@ t3_collect_links() {
   done < <(t3_links "$ws")
 }
 
-# reconcile_t3_window WS TITLE -- find or open workspace WS's T3 Code window and
-# move it there. A window found keeps its page and project unless it never
-# loaded or was never set up with its server; a window this opens, or loads
-# paired, starts its new threads in the workspace's checkout. Problems count in
-# $failures.
+# reconcile_t3_window WS TITLE [TABLE_WS] -- find or open workspace TABLE_WS's
+# (default WS) T3 Code window and move it to WS. A window found keeps its page
+# and project unless it never loaded or was never set up with its server; a
+# window this opens, or loads paired, starts its new threads in the workspace's
+# checkout. Problems count in $failures.
 reconcile_t3_window() {
-  local ws="$1" title="$2" row state url origin host workdir window_id token open_url needs_scope=false
+  local ws="$1" title="$2" table_ws="${3:-$1}" row state url origin host workdir window_id token open_url needs_scope=false
   local fresh=false wait scope_rc own_env="" loaded
   if ! t3_browser_installed; then
     if [[ "$t3_browser_missing_warned" != true ]]; then
@@ -1364,9 +1368,9 @@ reconcile_t3_window() {
     fi
     return 0
   fi
-  row=$(t3_workspace_window "$ws") || row=""
+  row=$(t3_workspace_window "$table_ws") || row=""
   if [[ -z "$row" ]]; then
-    echo "WARNING: [$title] workspace $ws has no T3 Code server; skipping" >&2
+    echo "WARNING: [$title] workspace $table_ws has no T3 Code server; skipping" >&2
     ((failures++)) || true
     return 0
   fi
@@ -1413,7 +1417,7 @@ reconcile_t3_window() {
       # Link servers it has not listed yet (the other host was down when it was
       # set up, or a server's state was reset) in place, leaving its project.
       if [[ "$loaded" == true ]]; then
-        t3_collect_links "$ws" "$state" "$title"
+        t3_collect_links "$table_ws" "$state" "$title"
         if [[ ${#T3_LINK_TOKENS[@]} -gt 0 ]]; then
           if printf '%s\n' "${T3_LINK_TOKENS[@]}" \
               | t3-window-scope @chrome "$origin" --link-only "${T3_LINK_ARGS[@]}"; then
@@ -1477,7 +1481,7 @@ reconcile_t3_window() {
   fi
   if [[ "$needs_scope" == true ]]; then
     echo "[$title] starting window $window_id's new threads in $workdir..."
-    t3_collect_links "$ws" "$state" "$title"
+    t3_collect_links "$table_ws" "$state" "$title"
     scope_rc=0
     { [[ ${#T3_LINK_TOKENS[@]} -eq 0 ]] || printf '%s\n' "${T3_LINK_TOKENS[@]}"; } \
       | t3-window-scope @chrome "$origin" "$workdir" ${T3_LINK_ARGS[@]+"${T3_LINK_ARGS[@]}"} || scope_rc=$?
@@ -1503,6 +1507,52 @@ t3_row_waits_on_tunnel() {
     [[ "$host" != "$T3_LOCAL_HOST" && " $t3_unreachable_hosts " == *" $host "* ]] && return 0
   done
   return 1
+}
+
+# app_row_apps WS -> the app of each app row on WS, one a line.
+app_row_apps() {
+  local entry ws type rest
+  for entry in "${WORKSPACES[@]}"; do
+    IFS='|' read -r ws type _ rest <<< "$entry"
+    [[ "$type" == app && "$ws" == "$1" ]] && echo "$rest"
+  done
+  return 0
+}
+
+# app_window_ids APP -> ids of APP's windows, on any workspace.
+app_window_ids() {
+  aerospace list-windows --all --json 2>/dev/null \
+    | jq -r --arg app "$1" '.[] | select(."app-name" == $app) | .["window-id"]'
+}
+
+# reconcile_app_windows WS TITLE APP -- move APP's windows to WS, first opening
+# it when it has none (launched in the background, or asked to reopen its window).
+reconcile_app_windows() {
+  local ws="$1" title="$2" app="$3" ids wid
+  ids=$(app_window_ids "$app")
+  if [[ -z "$ids" ]]; then
+    echo "[$title] opening $app..."
+    if ! open -g -a "$app" 2>/dev/null; then
+      echo "WARNING: [$title] could not open $app, skipping" >&2
+      ((failures++)) || true
+      return 0
+    fi
+    for _ in $(seq 1 40); do
+      sleep 0.5
+      ids=$(app_window_ids "$app")
+      [[ -z "$ids" ]] || break
+    done
+  fi
+  if [[ -z "$ids" ]]; then
+    echo "WARNING: [$title] $app opened no window" >&2
+    ((failures++)) || true
+    return 0
+  fi
+  for wid in $ids; do
+    echo "[$title] assigning window $wid to workspace $ws..."
+    aerospace move-node-to-workspace --window-id "$wid" "$ws" 2>/dev/null || true
+  done
+  SNAPSHOT=$(snapshot_windows)
 }
 
 # metamate_window_ids WS -> ascending ids of the standalone Metamate windows on
@@ -1619,14 +1669,15 @@ reconcile_metamate_window() {
 }
 
 # stray_window_ids WS -> ids of the windows on WS that are no row's: not a
-# terminal, Chrome, Omnigent, T3 Code's browser or Metamate's installed app (whose
-# windows bin-macos/nvs-open places). An Orchest workspace window is a stray too:
-# only the Overview, on workspace 11, is kept.
+# terminal, Chrome, Omnigent, T3 Code's browser, Metamate's installed app (whose
+# windows bin-macos/nvs-open places) or an app row's app on WS. An Orchest
+# workspace window is a stray too: only the Overview, on workspace 11, is kept.
 stray_window_ids() {
   aerospace list-windows --workspace "$1" --json 2>/dev/null \
     | jq -r --arg chrome "$CHROME_APP" --arg omnigent "$OMNIGENT_APP" --arg t3 "$T3_BROWSER" \
-        --arg metamate "$METAMATE_APP_PATTERN" \
+        --arg metamate "$METAMATE_APP_PATTERN" --arg apps "$(app_row_apps "$1")" \
       '[.[] | select(
+        (."app-name" | IN($apps | split("\n")[]) | not) and
         ."app-name" != "Ghostty" and
         ."app-name" != "cmux" and
         ."app-name" != $chrome and
@@ -1977,7 +2028,7 @@ reconcile_row() {
       [[ "$DEFERRED" != true ]] || placeholders=$(omnigent_window_ids "$ws")
       deep_link_row=""
       if [[ "$omnigent_hub_down" != true ]]; then
-        deep_link_row=$(omnigent_deep_link "$ws") || deep_link_row=""
+        deep_link_row=$(omnigent_deep_link "${rest:-$ws}") || deep_link_row=""
       fi
       # The link comes from the hub, which answers only once its tunnel is
       # through Duo. An unscoped window opened meanwhile would sit on the wrong
@@ -2050,11 +2101,14 @@ reconcile_row() {
       fi
       ;;
     t3)
-      reconcile_t3_window "$ws" "$title"
-      ! t3_row_waits_on_tunnel "$ws" || defer_row "$ws|t3"
+      reconcile_t3_window "$ws" "$title" "${rest:-$ws}"
+      ! t3_row_waits_on_tunnel "${rest:-$ws}" || defer_row "$ws|t3"
       ;;
     metamate)
       reconcile_metamate_window "$ws" "$title"
+      ;;
+    app)
+      reconcile_app_windows "$ws" "$title" "$rest"
       ;;
   esac
 }

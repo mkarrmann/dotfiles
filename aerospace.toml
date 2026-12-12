@@ -197,6 +197,10 @@ if.app-id = 'com.mitchellh.ghostty'
 if.window-title-regex-substring = '^CCO: checkout4'
 run = 'move-node-to-workspace 8'
 
+[[on-window-detected]]
+if.app-id = 'com.todoist.mac.Todoist'
+run = 'move-node-to-workspace 9'
+
 # ── Auto-accordion: move new windows into the RHS accordion ──────────
 # Uses a helper script that checks workspace, title, and lock file
 # to avoid interfering with startup-windows or Orchest sidebar windows.
