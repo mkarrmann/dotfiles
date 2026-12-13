@@ -87,8 +87,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Rows whose window needs a tunnel that was not through Duo yet ("WS|TYPE", one
-# a line): an Omnigent window needs the hub, a T3 Code window its devservers'
-# servers. A run never waits on Duo; it records these as it exits, and the
+# a line): a T3 Code window needs its devservers' servers. (An Omnigent window
+# does not: it is placed at once and loads when the hub answers.) A run never waits on Duo; it records these as it exits, and the
 # --deferred run each nvs-tunnels starts on connecting finishes them: a T3 Code
 # window, opened on Chrome's error page, loads where it is. A full run
 # starts the list over; --deferred keeps whatever still waits on a tunnel.
@@ -461,13 +461,16 @@ create_omnigent_window() {
 # checkout the composer starts on. Without this the app's choice is app-global
 # and every window shares it. See docs/omnigent-window-location-design.md.
 #
-# The link grammar accepts only /c/<session_id> (deepLink.js), so the origin
-# needs a session to point at: the most recent one already on that host and
-# checkout, which lands the window on the last thing worked on there.
+# The origin comes from the local workspace table, so the link never waits on
+# the hub: with the hub down (a tunnel waiting on Duo, at login) the window
+# lands on the TLS front door's self-reloading page and turns into the app once
+# the hub answers (services/omnigent-tls/Caddyfile). When the hub does answer,
+# the link also names the most recent session on that host and checkout, so the
+# window lands on the last thing worked on there; without one it opens the
+# origin's root, which the app accepts since 0.25.
 #
-# Prints the URL, or nothing when it cannot be resolved -- a missing table, a
-# hub that is not answering, or a location with no sessions yet. The caller
-# falls back to an unscoped window rather than failing a login-time script.
+# Prints the URL, or fails when the origin cannot be resolved (no table, or no
+# row for WS); the caller then falls back to an unscoped window.
 omnigent_deep_link() {
   local ws="$1" table row kind origin fqdn workspace_filter host_id session base
 
@@ -480,36 +483,33 @@ omnigent_deep_link() {
   origin=$(jq -r '.origin' <<< "$row")
   [[ -n "$origin" && "$origin" != null ]] || return 1
 
-  # A devserver row is pinned to one checkout on one host; the local row is the
-  # Mac itself, where any of its own sessions is the right landing place.
-  if [[ "$kind" == devserver ]]; then
-    fqdn=$(jq -r '.host' <<< "$row")
-    workspace_filter=$(jq -r '.checkout' <<< "$row")
-  else
-    fqdn=$(hostname -f 2>/dev/null || hostname 2>/dev/null)
-    workspace_filter=""
+  session=""
+  if omnigent_hub_answers; then
+    # A devserver row is pinned to one checkout on one host; the local row is
+    # the Mac itself, where any of its own sessions is the right landing place.
+    if [[ "$kind" == devserver ]]; then
+      fqdn=$(jq -r '.host' <<< "$row")
+      workspace_filter=$(jq -r '.checkout' <<< "$row")
+    else
+      fqdn=$(hostname -f 2>/dev/null || hostname 2>/dev/null)
+      workspace_filter=""
+    fi
+    base="http://127.0.0.1:${OMNIGENT_PORT}"
+    host_id=$(curl -s --noproxy '*' -m 5 "$base/v1/hosts" 2>/dev/null \
+      | jq -r --arg fqdn "$fqdn" '.hosts[]? | select(.name == $fqdn) | .host_id' | head -1)
+    # No server-side host_id filter exists, so page a window of recent sessions
+    # and pick client-side. Archived sessions are already excluded by default.
+    if [[ -n "$host_id" ]]; then
+      session=$(curl -s --noproxy '*' -m 8 "$base/v1/sessions?limit=100" 2>/dev/null \
+        | jq -r --arg host "$host_id" --arg ws_dir "$workspace_filter" '
+            [ .data[]?
+              | select(.host_id == $host)
+              | select($ws_dir == "" or .workspace == $ws_dir)
+            ] | .[0].id // empty' | head -1)
+    fi
   fi
 
-  base="http://127.0.0.1:${OMNIGENT_PORT}"
-  host_id=$(curl -s --noproxy '*' -m 5 "$base/v1/hosts" 2>/dev/null \
-    | jq -r --arg fqdn "$fqdn" '.hosts[]? | select(.name == $fqdn) | .host_id' | head -1)
-  [[ -n "$host_id" ]] || return 1
-
-  # No server-side host_id filter exists, so page a window of recent sessions
-  # and pick client-side. Archived sessions are already excluded by default.
-  # Untitled sessions are skipped: the title is how the resulting window is
-  # identified below, so a session without one cannot be claimed.
-  session=$(curl -s --noproxy '*' -m 8 "$base/v1/sessions?limit=100" 2>/dev/null \
-    | jq -r --arg host "$host_id" --arg ws_dir "$workspace_filter" '
-        [ .data[]?
-          | select(.host_id == $host)
-          | select($ws_dir == "" or .workspace == $ws_dir)
-          | select((.title // "") != "")
-        ] | .[0] // empty | "\(.id)\t\(.title)"' | head -1)
-  [[ -n "$session" && "$session" != "null" ]] || return 1
-
-  printf 'omnigent://%s:%s/c/%s\t%s\n' \
-    "$origin" "$OMNIGENT_TLS_PORT" "${session%%$'\t'*}" "${session#*$'\t'}"
+  printf 'omnigent://%s:%s/%s\n' "$origin" "$OMNIGENT_TLS_PORT" "${session:+c/$session}"
 }
 
 # Make every workspace origin a KNOWN server before linking to it.
@@ -549,68 +549,23 @@ omnigent_seed_known_origins() {
   fi
 }
 
-# Omnigent windows showing conversation TITLE, by id.
-#
-# The conversation title is the only identity an Omnigent window exposes to
-# AeroSpace -- there is no origin and no stable id -- and a deep link names the
-# session it targets, so the title is knowable in advance. Tolerates the "● "
-# the app prepends while that conversation has a turn running.
-omnigent_window_ids_by_title() {
-  local want="$1"
-  aerospace list-windows --all --json 2>/dev/null \
-    | jq -r --arg app "$OMNIGENT_APP" --arg invalid "$OMNIGENT_INVALID_TITLE_PATTERN" \
-           --arg want "$want" '
-        .[] | select(
-          ."app-name" == $app
-          and ((.["window-title"] // "") | test($invalid) | not)
-          and (((.["window-title"] // "") | ltrimstr("● ")) == $want)
-        ) | .["window-id"]' | sort -n
-}
-
-# Resolve which window a deep link landed on, by the conversation it shows.
-#
-# Matching on identity rather than on arrival: the app reuses the window already
-# pinned to that origin or opens a new one (`reuse-inplace` / `open-known` in
-# deepLink.js), and window creation is slow enough that "whichever window
-# appeared" attributes a late window from one workspace to the next one in the
-# loop -- which shuffled every window into the wrong workspace the first time
-# this ran.
-#
-# Returns nothing rather than guessing. The first link to an origin raises a
-# consent dialog and opens no window until accepted, and a wrong claim would
-# pin the wrong location for the rest of the run.
-wait_for_omnigent_deep_link_window() {
-  local title="$1" attempt=0 wid focused unclaimed count
-
+# wait_for_omnigent_link_window BEFORE_IDS BEFORE_FOCUS -- the window a deep
+# link landed on. The app raises the window already pinned to the link's origin
+# or opens a new one (`reuse-inplace` / `open-known` in deepLink.js), focused
+# either way, so the answer is the focused Omnigent window once focus moved
+# there: a window that is new, or focus that changed. Focus that stays on an
+# Omnigent window is accepted after a few seconds (the link reused the window
+# that was already focused). Fails rather than guessing: the first link to an
+# origin raises a consent dialog and opens no window until accepted.
+wait_for_omnigent_link_window() {
+  local before_ids="$1" before_focus="$2" attempt=0 focused
   while [[ "$attempt" -lt 20 ]]; do
     attempt=$(( attempt + 1 ))
     sleep 0.5
-
-    unclaimed=""
-    for wid in $(omnigent_window_ids_by_title "$title"); do
-      omnigent_id_is_claimed "$wid" || unclaimed="${unclaimed}${unclaimed:+$'\n'}${wid}"
-    done
-    [[ -n "$unclaimed" ]] || continue
-
-    # Titles are conversation names and are NOT unique -- three checkouts can
-    # each hold a session called "Casual greeting". Title alone would then hand
-    # a workspace a correctly-titled window belonging to another origin, which
-    # is the original mis-assignment wearing a better disguise. The app raises
-    # the window a link targets, so focus is what disambiguates; the title is
-    # what stops a stale focus being mistaken for the link landing. Require
-    # both.
     focused=$(get_focused_window_id)
-    if [[ -n "$focused" ]] && echo "$unclaimed" | grep -qx "$focused"; then
+    [[ -n "$focused" ]] && omnigent_window_ids | grep -qx "$focused" || continue
+    if ! grep -qx "$focused" <<< "$before_ids" || [[ "$focused" != "$before_focus" || "$attempt" -ge 6 ]]; then
       echo "$focused"
-      return 0
-    fi
-
-    # Unique title and the app has had time to raise: focus is not needed to
-    # tell the windows apart, so accept it rather than fail over a window
-    # manager that did not report focus.
-    count=$(echo "$unclaimed" | grep -c .)
-    if [[ "$count" -eq 1 && "$attempt" -ge 6 ]]; then
-      echo "$unclaimed"
       return 0
     fi
   done
@@ -641,32 +596,15 @@ ensure_omnigent_running() {
   fi
 }
 
-# Whether the hub answers through the Mac's proxy, trying for up to
-# OMNIGENT_HUB_WAIT seconds (none in a full run; a --deferred run starts as a
-# tunnel connects, a moment before its forwards serve). A miss is kept for the
-# rest of the run: while a tunnel waits on Duo the proxy holds each probe for
-# its full timeout, and the rows it would have served are deferred anyway.
-OMNIGENT_HUB_WAIT=0
+# Whether the hub answers through the Mac's proxy. A miss is kept for the rest
+# of the run: while a tunnel waits on Duo the proxy holds each probe for its
+# full timeout.
 omnigent_hub_down=false
 omnigent_hub_answers() {
-  local deadline=$((SECONDS + OMNIGENT_HUB_WAIT))
   [[ "$omnigent_hub_down" != true ]] || return 1
-  until curl -sf -m 5 "http://127.0.0.1:${OMNIGENT_PORT}/health" >/dev/null 2>&1; do
-    if (( SECONDS >= deadline )); then
-      omnigent_hub_down=true
-      return 1
-    fi
-    sleep 1
-  done
-}
-
-# omnigent_hold_slot WS -- claim the Omnigent window already on WS, if any, for
-# a row that waits on the hub: it keeps the slot rather than being swept, until
-# the row's own window replaces it.
-omnigent_hold_slot() {
-  local wid
-  wid=$(find_unclaimed_omnigent_window "$1") || return 0
-  claim_omnigent_window "$wid"
+  curl -sf -m 5 "http://127.0.0.1:${OMNIGENT_PORT}/health" >/dev/null 2>&1 && return 0
+  omnigent_hub_down=true
+  return 1
 }
 
 # ── Helpers ──────────────────────────────────────────────────────────
@@ -2016,62 +1954,35 @@ reconcile_row() {
         return 0
       fi
 
-      # Omnigent windows are no longer interchangeable: each is pinned to the
-      # origin that carries its host/checkout memory, and nothing exposes a
-      # window's origin to AeroSpace (the title is the conversation name; the
-      # host-prefixed title in main.js applies to OAuth popups only). So adopting
-      # an arbitrary unclaimed window would pin the wrong location here. Fire
-      # this workspace's deep link instead and let the app raise the right one.
-      # In a --deferred run, the windows on WS that held its slot (unclaimed:
-      # see the deferred run) give way to the row's own window once it lands.
-      placeholders=""
-      [[ "$DEFERRED" != true ]] || placeholders=$(omnigent_window_ids "$ws")
-      deep_link_row=""
-      if [[ "$omnigent_hub_down" != true ]]; then
-        deep_link_row=$(omnigent_deep_link "${rest:-$ws}") || deep_link_row=""
-      fi
-      # The link comes from the hub, which answers only once its tunnel is
-      # through Duo. An unscoped window opened meanwhile would sit on the wrong
-      # origin, so the row waits for the tunnel instead.
-      if [[ -z "$deep_link_row" ]] && ! omnigent_hub_answers; then
-        echo "[$title] deferred until the hub answers (its tunnel, through Duo)"
-        defer_row "$ws|omnigent"
-        omnigent_hold_slot "$ws"
-        return 0
-      fi
-      deep_link="${deep_link_row%%$'\t'*}"
-      deep_link_title="${deep_link_row#*$'\t'}"
-      if [[ -n "$deep_link_row" ]]; then
+      # The window is pinned to the origin that carries its host/checkout
+      # memory, and nothing exposes a window's origin to AeroSpace, so adopting
+      # an arbitrary Omnigent window could pin the wrong location here. Fire
+      # this workspace's deep link instead and take the window the app raises.
+      deep_link=$(omnigent_deep_link "${rest:-$ws}") || deep_link=""
+      if [[ -n "$deep_link" ]]; then
         echo "[$title] pinning workspace $ws to ${deep_link#omnigent://}"
         # Restore the full trust set first, or an origin evicted from the app's
         # 5-slot recents list prompts for consent again. See the function.
         omnigent_seed_known_origins
+        before_ids=$(omnigent_window_ids)
+        before_focus=$(get_focused_window_id)
         open "$deep_link" >/dev/null 2>&1 || true
-        if window_id=$(wait_for_omnigent_deep_link_window "$deep_link_title"); then
+        if window_id=$(wait_for_omnigent_link_window "$before_ids" "$before_focus"); then
           aerospace move-node-to-workspace --window-id "$window_id" "$ws" 2>/dev/null || true
           claim_omnigent_window "$window_id"
-          for wid in $placeholders; do
-            [[ "$wid" != "$window_id" ]] || continue
-            echo "[$title] moving window $wid, which held the slot, to $SWEEP_WORKSPACE"
-            aerospace move-node-to-workspace --window-id "$wid" "$SWEEP_WORKSPACE" 2>/dev/null || true
-          done
         else
           echo "WARNING: [$title] deep link landed no window; the first link to an" >&2
           echo "         origin needs its consent dialog accepted once" >&2
           ((failures++)) || true
-          omnigent_hold_slot "$ws"
         fi
         SNAPSHOT=$(snapshot_windows)
       else
-        # Degraded: no workspace table, or no session on that host and checkout
-        # yet. An unscoped window is better than no window at login.
+        # Degraded: no workspace table, or no row in it for this workspace. An
+        # unscoped window is better than no window at login.
         echo "WARNING: [$title] could not resolve an origin for workspace $ws;" >&2
         echo "         falling back to an unscoped window" >&2
         existing=$(find_unclaimed_omnigent_window "$ws") || true
-        # A --deferred run leaves windows elsewhere alone: they may be in use.
-        if [[ -z "$existing" && "$DEFERRED" != true ]]; then
-          existing=$(find_unclaimed_omnigent_window) || true
-        fi
+        [[ -n "$existing" ]] || existing=$(find_unclaimed_omnigent_window) || true
         if [[ -n "$existing" ]]; then
           echo "[$title] assigning existing Omnigent window $existing to workspace $ws..."
           aerospace move-node-to-workspace --window-id "$existing" "$ws" 2>/dev/null || true
@@ -2390,18 +2301,8 @@ if [[ "$DEFERRED" == true ]]; then
   # This run starts as a tunnel connects, a moment before its forwards serve
   # and its pairing tokens are pooled: give the servers that long.
   T3_SERVER_WAIT="${T3_DEFERRED_SERVER_WAIT:-30}"
-  OMNIGENT_HUB_WAIT="${OMNIGENT_DEFERRED_HUB_WAIT:-30}"
   SNAPSHOT=$(snapshot_windows)
   failures=0
-  # Every Omnigent window on a managed workspace is that workspace's, claimed
-  # so nothing here takes it -- except on a workspace whose Omnigent row is
-  # deferred, where it only held the slot for the row's own window.
-  for ws in $(managed_workspaces); do
-    [[ $'\n'"$deferred_rows"$'\n' != *$'\n'"$ws|omnigent"$'\n'* ]] || continue
-    for wid in $(omnigent_window_ids "$ws"); do
-      claim_omnigent_window "$wid"
-    done
-  done
   deferred_workspaces=""
   deferred_t3=false
   for entry in "${WORKSPACES[@]}"; do
@@ -2477,7 +2378,7 @@ close_retired_omnigent_tunnel_windows
 # Bounded: while a tunnel waits on Duo the proxy accepts and then holds the
 # connection, which hung a run before it printed anything.
 if ! omnigent_hub_answers; then
-  echo "Omnigent proxy is not healthy at http://127.0.0.1:${OMNIGENT_PORT} (check: launchctl print gui/\$UID/com.mkarrmann.omnigent-tunnel, and ~/.local/state/omnigent-tunnel/stderr.log); the nvs-tunnels windows below supply its upstream forwards, and the Omnigent windows wait for them" >&2
+  echo "Omnigent proxy is not healthy at http://127.0.0.1:${OMNIGENT_PORT} (check: launchctl print gui/\$UID/com.mkarrmann.omnigent-tunnel, and ~/.local/state/omnigent-tunnel/stderr.log); the nvs-tunnels windows below supply its upstream forwards; Omnigent's window shows a waiting page until then" >&2
 fi
 
 # The desktop app connects through the TLS front door, not OMNIGENT_PORT, so it
@@ -2598,7 +2499,6 @@ done
 for entry in "${WORKSPACES[@]}"; do
   IFS='|' read -r ws type _title _rest <<< "$entry"
   [[ "$type" == "omnigent" ]] || continue
-  row_pending "$ws|omnigent" && continue
   workspace_has_claimed_omnigent_window "$ws" && continue
 
   existing=$(find_unclaimed_omnigent_window "$ws") || true

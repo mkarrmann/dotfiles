@@ -85,8 +85,8 @@ exit 0
 STUB
 
 # A deep link raises the window pinned to its origin (696 for workspace 1's
-# session s1, 690N for workspace N's sN), or, with $SIM/omnigent-new-window,
-# lands a new one. Each records the lock it ran under:
+# session s1 or the local origin's root, 690N for workspace N's sN), or, with
+# $SIM/omnigent-new-window, lands a new one. Each records the lock it ran under:
 # the run's pid, and the lock directory's inode and birth time, which a lock let
 # go and taken again would change.
 cat > "$BIN/open" <<'STUB'
@@ -112,8 +112,11 @@ case "${1:-}" in
       printf '9001\t1\tOmnigent\tMy chat\tv_accordion\th_tiles\n' >> "$SIM/windows"
       echo 9001 > "$SIM/focused"
     else
-      session="${1##*/c/}"
-      if [ "$session" = s1 ]; then echo 696; else echo "690${session#s}"; fi > "$SIM/focused"
+      case "$1" in
+        */c/s1) echo 696 ;;
+        */c/*) session="${1##*/c/}"; echo "690${session#s}" ;;
+        omnigent://local.omnigent.localhost:6443/) echo 696 ;;
+      esac > "$SIM/focused"
     fi
     ;;
 esac
@@ -125,6 +128,10 @@ cat > "$BIN/curl" <<'STUB'
 url=""
 for a; do case "$a" in http://*|https://*) url="$a" ;; esac; done
 port="${url#http://127.0.0.1:}"; port="${port%%/*}"
+# With $SIM/hub-down, the Omnigent hub behind the Mac's proxy does not answer.
+case "$url" in
+  */health|*/v1/*) [ -e "$SIM/hub-down" ] && exit 7 ;;
+esac
 case "$url" in
   */.well-known/t3/environment)
     [ -e "$SIM/down-$port" ] && exit 7
@@ -683,7 +690,29 @@ group_metamate() {
   check "the next run is fast and opens nothing" "fast 0" "$(fast_taken "$DESK/mm2.out") $(calls 'open -na')"
 }
 
-groups=(group_steady group_fallback group_reasons group_warnings group_concurrent group_metamate)
+group_hub_down() {
+  local rc
+  echo "-- a login with the Omnigent hub down (its tunnel waiting on Duo)"
+  touch "$SIM/hub-down"
+  awk -F'\t' -v OFS='\t' '$1 == 696 { $2 = "Z"; $4 = "Omnigent — waiting for the hub" } 1' "$SIM/windows" > "$SIM/w" && mv "$SIM/w" "$SIM/windows"
+  fresh_calls
+  rc=0; run_sw --full > "$DESK/hub.out" 2>&1 || rc=$?
+  check "links the origin's root, without the hub's session lookup" "1 0" \
+    "$(calls 'open omnigent://local.omnigent.localhost:6443/$') $(calls 'open omnigent://.*/c/')"
+  check "and places its window on 9 in this run" "9" "$(awk -F'\t' '$1 == 696 { print $2 }' "$SIM/windows")"
+  check "leaving nothing of Omnigent's for the tunnel" "no" \
+    "$(grep -q omnigent "$PENDING" 2>/dev/null && echo yes || echo no)"
+  check "ending clean" "0 Done." "$rc $(tail -n 1 "$DESK/hub.out")"
+  [[ "$(tail -n 1 "$DESK/hub.out")" == "Done." ]] || { echo "--- run output:"; cat "$DESK/hub.out"; } >&2
+  echo "-- the tunnel connects"
+  rm -f "$SIM/hub-down"
+  fresh_calls
+  run_sw --deferred > "$DESK/hub-deferred.out" 2>&1 || true
+  check "its --deferred run finds nothing to do and moves no window" "No deferred windows. 0 0" \
+    "$(tail -n 1 "$DESK/hub-deferred.out") $(calls 'open omnigent://') $(calls 'aerospace move')"
+}
+
+groups=(group_steady group_fallback group_reasons group_warnings group_concurrent group_metamate group_hub_down)
 for group in "${groups[@]}"; do
   rm -rf "$TMP/$group"
   cp -Rp "$STEADY_DESK" "$TMP/$group"

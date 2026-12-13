@@ -181,8 +181,8 @@ save_t3_pairing_tokens() {
   done < <(grep -aoE 'T3_PAIR [A-Za-z0-9_-]+' "$attempt_log" 2>/dev/null || true)
 }
 
-# startup-windows never waits on Duo: the windows that need this tunnel (the
-# hub's Omnigent windows, this host's T3 Code windows) it leaves for
+# startup-windows never waits on Duo: the windows that need this tunnel (this
+# host's T3 Code windows) it leaves for
 # `startup-windows --deferred`, started here each time the tunnel connects. That
 # run queues behind a startup-windows still going and returns at once when
 # nothing waits, so a reconnect costs nothing. Detached: this loop must not
