@@ -84,4 +84,29 @@ cco-checkout4.omnigent.localhost:6443 {
 		# or any absolute URL the hub builds from Host.
 		header_up Host {upstream_hostport}
 	}
+
+	# With no hub behind mac_proxy (a tunnel still waiting on Duo, at login),
+	# the proxy drops the connection and a page load gets a 502. The app takes
+	# any main-frame 4xx/5xx as a failed server: it unpins the window and drops
+	# it to its Connect page, and never retries (main.js, registerNavigationFallbacks).
+	# So a page load instead gets a 200 page that reloads itself: the window
+	# keeps its origin and turns into the app once the hub answers, which lets
+	# startup-windows place it at login rather than after Duo. Only navigations:
+	# the app's own fetches still see the 502.
+	handle_errors 502 503 504 {
+		@navigation header Sec-Fetch-Mode navigate
+		header @navigation {
+			Content-Type "text/html; charset=utf-8"
+			Cache-Control no-store
+		}
+		respond @navigation 200 {
+			body <<HTML
+				<!doctype html>
+				<meta http-equiv="refresh" content="3">
+				<title>Omnigent — waiting for the hub</title>
+				<body style="font: 14px -apple-system, sans-serif; color: #888; background: #1e1e1e; display: grid; place-items: center; height: 100vh; margin: 0">
+				Waiting for the Omnigent hub (its tunnel may be waiting on Duo)…
+				HTML
+		}
+	}
 }
