@@ -2,7 +2,7 @@
 name: technical-writing
 description: >-
   Use when writing or revising technical prose meant for humans to read:
-  in particular, docs and Workplace posts. Trigger keywords: write
+  in particular, docs and posts. Trigger keywords: write
   a doc, design doc, RFC, wiki, README, runbook, post, blog, announcement,
   write-up, draft a doc, draft a post.
 ---
@@ -34,46 +34,31 @@ d) How to concisely structure the doc to help the reader most easily understand 
 
 Explicitly ask yourself and consider these questions. You may or may not ask me specific followup questions to fill in these gaps. Sometimes I want you to try to one-shot the doc, sometimes I want us to treat this as an iterative discussion. Please work with me here.
 
-Then, create `outline.md`, usually following the outline we discussed. Begin by explaining the key things we hope to convey to the reader in the entire doc. Break down the sections of doc, and discuss what message we hope to convey to the reader. Remember that this is different than actually writing the doc which conveys the message. This is actually the most important step! Don't include any specific facts or figures in the outline, just stay focused on documenting the outline and overall point. The purpose of this step is to document what our goals are for the doc, and to find the structure of the doc which cohesively accomplishes our goals.
+Then, create the outline, usually following the outline we discussed. Begin by explaining the key things we hope to convey to the reader in the entire doc. Break down the sections of doc, and discuss what message we hope to convey to the reader. Remember that this is different than actually writing the doc which conveys the message. This is actually the most important step! Don't include any specific facts or figures in the outline, just stay focused on documenting the outline and overall point. The purpose of this step is to document what our goals are for the doc, and to find the structure of the doc which cohesively accomplishes our goals.
 
 Then, fill in the gaps of the structure and write the doc. Be brutally concise. If you're not cutting so much that it emotionally hurts, then you haven't even begun the true process. Get to the fucking point and make the point clear. Obsess over that and that alone, and don't let your desire for clever and punchy prose get in your own way.
 
 Finally, re-read only the TL;DR and the headings. If the point doesn't land from those alone, restructure before polishing anything else.
 
-## Where the work lives
+## Working drafts
 
-Everything starts as local markdown files:
+Keep the slop doc, the outline, and the reader's doc separate. Tell me where to find each one. Keep the working material out of the reader's doc.
 
-- `slop.md`: the slop doc.
-- `outline.md` the outline doc.
-- `doc.md`: the real doc.
+Re-read each draft before editing so you preserve my changes. Never publish or share a doc without my explicit permission for that specific doc. Once published, keep iterating on the published copy unless I say otherwise.
 
-Tell me the paths when you create them.
-
-Never publish anywhere yourself (Google Docs, wiki, Workplace, etc.) until I explicitly grant permission to promote that specific doc. Once it's promoted, the Google Doc is the source of truth: keep iterating there, and stop editing `doc.md` unless I say otherwise.
-
-As we iterate, you must keep all files up to date. I generally will only provide direct feedback on `doc.md`, but you should make changes to all 3, e.g. if I ask you to compile additional information then ensure it's in `slop.md`, if I ask you to restructure or refocus something then ensure that's reflected in `outline.md`.
+Keep all three up to date. I generally give direct feedback on the reader's doc. Add new research to the slop doc and reflect changes in structure or focus in the outline.
 
 ## Other notes
 
 Liberally add links to your doc. Links to justify your claims should go everywhere. Links to justify specific claims and/or figures are amazing. Always do it.
 
-Your links must never link to raw Presto queries/ids (except when you literally need to link to a literal specific Presto query). Instead, create a Daiquery notebook, add your query there, and link to the Daiquery cell. In general, just have empathy for the person reading the doc.
+Link to an analysis readers can understand and reproduce. Link to a raw query ID only when the specific execution is the point.
 
 Ensure all figures and tables are clearly labeled, including providing units. Tables must be easily and immediately interpretable without any surrounding context, meaning column and row headers must be self-contained.
 
 ## Footnotes
 
-Use the platform's real footnote feature wherever one exists. Never fake one with a superscript number and a "Notes" section at the end. In local markdown, use `[^name]` footnotes.
-
-**Google Docs.** ghtml and the `create`/`replace`/`insert` commands can't make footnotes, so write the doc first, then add each footnote with `meta google.docs batch-update`:
-
-1. Find the index where the reference goes: `meta google.docs get --id=<DOC> --output=raw-json`, then walk `tabs[0].documentTab.body.content` (table cells nest further content) for the text run's `startIndex`. A placeholder you wrote there (e.g. a superscript `1`) makes it easy to find; delete it in the same batch.
-2. Create the footnote: `{"createFootnote":{"location":{"index":<N>,"tabId":"t.0"}}}`. The CLI doesn't print the reply, so re-read raw-json and take the new id from `tabs[0].documentTab.footnotes`.
-3. Fill it: `{"insertText":{"location":{"segmentId":"<footnoteId>","index":1,"tabId":"t.0"},"text":"..."}}`. The footnote starts as `" \n"`. Insert at index 1, after that space, which is how Docs separates the number from the text.
-4. If the text came out superscript (it inherits the style at the reference), clear it: `{"updateTextStyle":{"range":{"segmentId":"<footnoteId>","startIndex":0,"endIndex":<len+1>,"tabId":"t.0"},"textStyle":{"baselineOffset":"NONE"},"fields":"baselineOffset"}}`.
-
-A full-body `replace` deletes the footnotes, so redo these steps after every one. Apply deletions from the end of the doc backwards, so earlier indices stay valid within a batch.
+Use the platform's real footnote feature wherever one exists. Never fake one with a superscript number and a "Notes" section at the end. If native footnotes aren't available, put a short, visible note next to the relevant passage.
 
 ## Misc Do's and Dont's
 
@@ -83,9 +68,9 @@ Do's:
 - DO add a line break prior to every Header 1 and Header 2 denoting a section.
 - DO be consistent with your formatting throughout. e.g. if you bold some cells of table, but not others, readers are likely assume that is intentional and there's meaning to it. Ensure you're consistent with these things and that your patterns reflect intended semantics.
 - DO liberally include links.
-- DO properly include mermaid diagrams, exactly when a diagram more clearly conveys the information than raw text.
-- DO use actual Google Docs footnotes for your footnotes.
-- DO use separate Google Docs Document tabs for optional sections and appendices. Name the main tab "Main doc".
+- DO include a diagram exactly when it conveys the information more clearly than text.
+- DO use native footnotes where supported.
+- DO use separate document tabs for optional sections and appendices where supported. Name the main tab "Main doc".
 - DO remember that "how much time we spent discussing and/or iterating on" a given topic has nothing to do with how important it is, or how much space it consumes in a document. Often the part we discussed the most deserves 0 or 1 lines in the doc. Remember to focus on the actual point we're trying to communicate to readers, not document our discussions.
 
 Do Not's:
@@ -118,7 +103,7 @@ See how short and simple my sentences are? Do this. Or else.
 You may find yourself trying to add more information to your sentences. Don't. That information doesn't belong. You need explicit permission from me to ever use a sentence which isn't short, concise, and clear. Example of a bad sentence:
 
 ```
-We didn't finish these on Presto once we understood why they cost more than OVIS: the skewed-day run had already shown the answer, and the full affinity-graph run would have cost about $X in compute.
+We didn't finish these on the new system once we understood why they cost more than on the old one: the skewed-day run had already shown the answer, and the full affinity-graph run would have cost about $X in compute.
 ```
 
 What is this? Why would this go in a technical document? So many words dedicated to the narrative aspect which isn't important. And we suddenly narrow the focus of the sentence arbitrarily 2/3rds of the way through with the "and the full affinity-graph run". Adjusting (or even narrowing) focus in the middle of a sentence is a bad idea, and usually suggests you didn't know what you wanted to say in your sentence in the first place.
