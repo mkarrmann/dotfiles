@@ -61,8 +61,6 @@ Some data sources require optional plugins or skills to be installed. Before col
    {
      "skip_google_chat": true,
      "skip_google_docs_skill": false,
-     "output_to_file": true,
-     "output_directory": "~/gdrive/AI/weekly-reports",
      "preferences_updated": "<YYYY-MM-DD>"
    }
    ```
@@ -110,16 +108,7 @@ if not is_skill_available("google-docs"):
             prefs["skip_google_docs_skill"] = True
             write_file(prefs_file, prefs)
 
-# 4. Check file output preference (see Part 11 for full details)
-if "output_to_file" not in prefs:
-    answer = AskUserQuestion("Save report to a markdown file?")
-    if answer == "Yes":
-        output_dir = AskUserQuestion("Where to save?")
-        prefs["output_to_file"] = True
-        prefs["output_directory"] = output_dir
-    else:
-        prefs["output_to_file"] = False
-    write_file(prefs_file, prefs)
+# 4. Use the Rich Doc default in Part 11. No output prompt is needed.
 ```
 
 ## Part 1: Collecting Diffs
@@ -1093,117 +1082,12 @@ Replace `IS_WITHIN_LAST_7_DAYS` with `IS_WITHIN_LAST_14_DAYS`:
 
 ---
 
-## Part 11: File Output
+## Part 11: Report delivery
 
-After generating the report, offer to save it as a markdown file. This supports cron job automation and historical tracking.
+<!-- LOCAL MODIFICATION (not upstream) — see ../TODO.md before re-vendoring. -->
+Create a private, editable Meta Artifact Rich Doc (`meta artifacts.doc create`) for the report by default. Follow the technical-writing skill. Use the reporting period end date in its title, not the date the report was generated. Return the doc link. Update that same doc when revising the report for that period.
 
-### Checking Saved Preference
-
-Read `~/.claude/weekly-status-report-prefs.json` for existing output settings:
-
-```python
-prefs = read_file("~/.claude/weekly-status-report-prefs.json")
-
-if "output_to_file" in prefs:
-    # Preference already set — use it
-    if prefs["output_to_file"]:
-        output_dir = prefs["output_directory"]
-        save_report(output_dir)
-else:
-    # First time — ask the user
-    AskUserQuestion(...)
-```
-
-### Prompting the User (First Time Only)
-
-If `output_to_file` is not set in the prefs file, use `AskUserQuestion`:
-
-```text
-"Would you like to save the report as a markdown file?
- This is useful for historical tracking and cron job automation."
-
-Options:
-  "Yes, save to file"
-  "No, display only"
-```
-
-If the user chooses "Yes", ask for the output directory:
-
-```text
-"Where should reports be saved? Enter a directory path."
-
-Options:
-  "~/gdrive/AI/weekly-reports (Recommended — syncs via Google Drive)"
-  "~/worknotes/weekly-reports"
-  "Custom path"
-```
-
-Save both preferences to `~/.claude/weekly-status-report-prefs.json`:
-
-```json
-{
-  "output_to_file": true,
-  "output_directory": "~/gdrive/AI/weekly-reports",
-  "preferences_updated": "<YYYY-MM-DD>"
-}
-```
-
-If the user chooses "No", record that as well:
-
-```json
-{
-  "output_to_file": false,
-  "preferences_updated": "<YYYY-MM-DD>"
-}
-```
-
-### File Naming Convention
-
-Use the reporting period end date as the filename:
-
-```text
-<output_directory>/weekly-status-<YYYY-MM-DD>.md
-```
-
-Example: `~/gdrive/AI/weekly-reports/weekly-status-2026-02-24.md`
-
-For biweekly/monthly reports:
-```text
-<output_directory>/biweekly-status-<YYYY-MM-DD>.md
-<output_directory>/monthly-status-<YYYY-MM>.md
-```
-
-### Writing the File
-
-```python
-import os
-from datetime import date
-
-output_dir = os.path.expanduser(prefs["output_directory"])
-os.makedirs(output_dir, exist_ok=True)
-
-# Use the reporting period end date, NOT today's date
-filename = f"weekly-status-{report_end_date.isoformat()}.md"
-filepath = os.path.join(output_dir, filename)
-
-write_file(filepath, report_content)
-print(f"Report saved to: {filepath}")
-```
-
-### Cron Job Support
-
-When running as a cron job (e.g., via `10x-engineer:overnight` or a scheduled task), the file output preference allows fully unattended report generation:
-
-1. All preferences are pre-configured in `~/.claude/weekly-status-report-prefs.json`
-2. No `AskUserQuestion` prompts are needed — all settings are read from the prefs file
-3. The report is written to the configured directory automatically
-4. If the output directory is on Google Drive (e.g., `~/gdrive/AI/weekly-reports`), the report syncs automatically
-
-**Example cron invocation:**
-```bash
-# Generate weekly status report every Monday at 9am
-0 9 * * 1 claude -p "Generate my weekly status report" --allowedTools 'Bash(*)' 2>&1 >> /tmp/weekly-report.log
-```
+This also applies to scheduled runs. Do not ask for an output directory or use legacy file-output preferences. Use another format only if explicitly requested. If Rich Doc creation fails, report the error rather than substituting another format.
 
 ---
 

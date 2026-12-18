@@ -16,7 +16,7 @@ The diff-stack-review skill provides:
 - **Overall Rating** — 🔴 CRITICAL / 🟡 MAJOR / 🔵 MINOR / 🟢 NIT with clear thresholds
 - **Prioritized Fix Plans** with severity-based ordering
 - **Two Fix Modes** — `jf suggest` (non-destructive, reviewable on Phabricator) or `sl amend` (modify commits)
-- **Pastry Report Saving** — save full report to Phabricator paste for sharing
+- **Report Saving** — save the full report as an editable Meta Artifact Rich Doc
 - **Pre-submission Comparison** between Phabricator and local changes (sl amend mode)
 
 ## Installation
@@ -169,7 +169,7 @@ Claude will prioritize findings from Security and Performance reviewers.
 2. **Trust the dedup** — findings that duplicate existing reviewer comments are filtered out
 3. **Check test coverage** — findings where existing tests already cover the scenario are likely false positives
 4. **Use jf suggest** — it's non-destructive and lets reviewers see proposed fixes inline
-5. **Save to pastry** — share the full report with your team via a Phabricator paste link
+5. **Save the report** — keep the review in a private Meta Artifact Rich Doc
 6. **Focus on critical issues first** — don't get overwhelmed by Minor severity items
 7. **Trust cross-diff analysis** — if an issue is marked as "addressed in later diff", you don't need to fix it
 

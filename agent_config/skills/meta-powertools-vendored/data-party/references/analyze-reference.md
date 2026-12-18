@@ -1,12 +1,13 @@
 ---
-description: Detailed workflow for analyzing annotation results and generating reports with /visualize
+description: Detailed workflow for analyzing annotation results and generating reports in Meta Artifact Rich Docs
 ---
 
 # Analyze Results Reference
 
 ## Overview
 
-After annotation is complete, users want a professional report summarizing results. This workflow orchestrates existing tools — Google Sheets reading, PixelCloud context loading, and the `/visualize` skill — to produce a comprehensive analysis.
+<!-- LOCAL MODIFICATION (not upstream) — see ../../TODO.md before re-vendoring. -->
+Use Google Sheets and PixelCloud as sources. Write the report in a private, editable Meta Artifact Rich Doc by default. Follow the technical-writing skill.
 
 ## Invocation Patterns
 
@@ -143,9 +144,9 @@ Resolve media URLs to embeddable CDN URLs for **all items** (not just failure ca
 
 If the dataset is very large (100+ items), resolve ALL URLs but only embed media for the gallery selection: all failures + a sample of weak passes (up to 5) + a sample of strong passes (up to 5).
 
-### Step 4: Generate Report with /visualize
+### Step 4: Generate the report
 
-Invoke the `/visualize` skill to create a professional HTML report. Use the `experiment-report` archetype as a starting point.
+Use `meta artifacts.doc create`. Use native charts, tables, sections or tabs, and permitted image and video attachments. Link to restricted examples in their original context rather than copying them. Use the CSS, HTML gallery and `/visualize` instructions below only if the user explicitly asks for a standalone HTML page.
 
 **Report structure to request:**
 
@@ -161,8 +162,7 @@ Executive Summary
 
 Per-Dimension Results
 - Table: Dimension | Sample Size | Pass Rate | Distribution
-- Distribution bars/charts for each dimension (pure CSS — no Chart.js/D3)
-- Use conic-gradient donut for overall distribution, CSS bar charts per dimension
+- Use native distribution charts for each dimension and a donut chart for the overall distribution.
 
 Tabbed Gallery (with embedded media — REQUIRED)
 - Organized by result tier using interactive tabs:
@@ -198,7 +198,7 @@ Methodology
 
 **Always embed media throughout the report** — in both the Items Gallery and the Failure Case Deep Dives — when the original data party contains media (video, audio, or images). Do not ask the user — if the data party has media, the report must include it. A report without embedded media is incomplete and will need to be regenerated.
 
-**Match the original data party's media sizing and layout:**
+**Only for an explicitly requested HTML page**, match the original data party's media sizing and layout:
 - Read the video/image CSS from `fbcode/tools/data_party_tool/templates/styles.css` for the canonical sizing
 - Videos: `max-height: 280px`, `aspect-ratio: 16 / 9`, `object-fit: contain`, `width: 100%`, `background: #000`, `border-radius: 8px`
 - Images: `max-height: 300px`, `object-fit: contain`, `width: 100%`, `border-radius: 8px`
@@ -233,13 +233,13 @@ Methodology
 
 ### Step 5: Report Results
 
-Share the `/visualize` output URL. Ask if the user wants:
+Return the Rich Doc link or the explicitly requested deliverable. Ask if the user wants:
 - Different failure cases highlighted
 - Additional dimensions analyzed
 - Different visualization style
 - Export of the analysis data as a separate spreadsheet
 
-## Example Analysis Prompt for /visualize
+## Only for explicitly requested HTML: example prompt for /visualize
 
 When invoking `/visualize`, provide a prompt like:
 
@@ -284,7 +284,7 @@ Header small subtitle attribution:
 - **Always embed media throughout the report** — if the original data party has media, the report must include embedded media in BOTH the items gallery AND the failure deep dives. A report without media is incomplete. Do not ask the user; this is the default behavior. Resolve ALL media URLs early (Step 2), not just for failure cases.
 - **Always use extracted URLs, never construct manually** — pull media URLs directly from the resolved fields in the extracted DATA JSON or annotation export. Do NOT guess or reconstruct URL paths from Manifold paths — the path structure varies (e.g., `ad_id/bundle_video.mp4` vs `bundle_video/ad_id.mp4`). Before uploading the report, verify at least one media URL loads: `curl -sI <url> | head -1` should return HTTP 200. If URLs return 403/404, suggest running `/data-party refresh` first.
 - **Match data party sizing** — read the video/image CSS from `fbcode/tools/data_party_tool/templates/styles.css` for canonical sizing values. Never hardcode arbitrary sizes.
-- **PixelCloud CSP blocks CDN scripts** — PixelCloud renders HTML inside an iframe that blocks CDN-loaded scripts (Chart.js, D3.js, Mermaid, etc.). Always use **pure CSS/SVG charts** in reports: conic-gradient donuts, CSS width-percentage bars, inline styled divs. Never use `<canvas>` elements or external charting libraries.
+- **Only for explicitly requested PixelCloud HTML:** PixelCloud blocks CDN scripts. Use pure CSS/SVG charts in that format: conic-gradient donuts, CSS width-percentage bars, inline styled divs. Never use `<canvas>` elements or external charting libraries.
 - **Maximize parallelism** — load the spreadsheet metadata, PixelCloud context, and generation script concurrently in Step 2. Do not serialize these calls.
 - **Never use `knowledge_load` for spreadsheets** — it returns raw HTML that is often too large (500K+ chars) and unreliable for structured data. Always use `google_api.py` directly. Use `knowledge_load` only for PixelCloud URLs and wiki pages.
 - **Always discover value taxonomy first** — before computing statistics, enumerate unique values per annotation column (Step 3a). This prevents misclassifying composite labels like "Strong Pass" or "Fail: Translation Accuracy has..." and avoids costly re-analysis.

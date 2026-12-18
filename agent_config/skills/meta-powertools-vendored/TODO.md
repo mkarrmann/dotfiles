@@ -67,6 +67,7 @@ with `LOCAL MODIFICATION`.
 
 | Skill | Change | Why |
 |---|---|---|
+| `presto-query`, `scuba`, `unidash`, `weekly-status-report`, `diff-stack-review`, `data-party` (including report references) | Default written reports to private, editable Meta Artifact Rich Docs. Keep other formats for explicit requests and leave tool-specific data outputs intact. | This output preference belongs to Meta-specific workflows, not the portable `technical-writing` skill or global rules. |
 | `submitting-diffs/SKILL.md` | Step 8, the parent-diff copy list, and the TodoWrite template no longer tell the agent to attach reviewers; reviewers are gated on an explicit user request. | Upstream presents "add reviewers" as a routine submit step, which overrides the standing rule in `agent_config/global-development-preferences.md` ("DO NOT add reviewers ... unless I explicitly ask") once the skill is loaded mid-task. |
 
 Prefer fixing this upstream in
