@@ -450,16 +450,15 @@ Output includes `Hits`, `Hits (Comparison)`, `Hits (Percent)`, `Hits (Delta)`. A
 
 ---
 
-## Offer to save an analysis
+## Offer to Save as a Shareable Analysis Page
 
-<!-- LOCAL MODIFICATION (not upstream) — see ../TODO.md before re-vendoring. -->
-After a successful analytical query, offer to save the analysis as an editable Meta Artifact Rich Doc. The user opts in; this is not automatic.
+After a successful analytical query, **offer to save it as a shareable analysis page** — one short sentence after the inline results. The user opts in; this is not automatic.
 
 **Skip the offer** if any of these are true:
 - Query was a schema exploration (`scuba.column values`, samples preview with no constraints)
 - Query failed or returned zero rows
 
-Use `meta artifacts.doc create` for the written analysis and follow the technical-writing skill. Include the chart or table, source query and follow-ups. Keep the doc private and return the link. Only if the user explicitly asks for a separate analysis page, invoke `share-analysis` with these inputs:
+Ask in one sentence: *"Want me to save this as a shareable analysis page (chart + query + follow-ups)?"* If the user says yes (or says "share", "save", "publish", "export"), invoke the `share-analysis` skill with these inputs:
 
 - `title`: one-line observation including a headline number from the result set
 - `hook_kind`: `scuba`

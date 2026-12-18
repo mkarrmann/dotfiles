@@ -235,8 +235,6 @@ Validate all findings in a **single pass** (not one-by-one with individual tool 
 
 ### Report
 
-Use the template below for the conversational review. When writing a standalone report, use a private, editable Meta Artifact Rich Doc by default and follow the technical-writing skill. The explicit `--json` mode produces only the requested structured output.
-
 ```text
 STACK REVIEW REPORT
 ═══════════════════
@@ -302,10 +300,10 @@ If a `--json` token is present, strip it before parsing the remainder for the di
 
 In JSON mode, you MUST NOT do any of the following:
 
-- Print the Phase 3 conversational review (no `STACK REVIEW REPORT` block, no emoji headers, no `TEST PLAN ASSESSMENT` section). The only stdout/chat output is the single one-line write confirmation at the end of the Write step.
+- Print the Phase 3 markdown report (no `STACK REVIEW REPORT` block, no emoji headers, no `TEST PLAN ASSESSMENT` section). The only stdout/chat output is the single one-line write confirmation at the end of the Write step.
 - Post inline comments via `meta phabricator.diff inline-comment`.
 - Post a top-level summary comment via `meta phabricator.diff comment`.
-- Save a separate review document or paste.
+- Save the report to a paste via `pastry`.
 - Run `jf suggest`, `jf action`, or any apply loop.
 - Run `sl amend` or any other commit-mutating command.
 - Present the action menu, ask the user to pick an option, or prompt for input.
@@ -314,7 +312,7 @@ JSON mode is data-only. The only required side effect is writing the JSON file �
 
 ### Output schema
 
-The JSON file is the post-Phase-3 findings plus test plan assessments, using the **same vocabulary** as the conversational review — `severity` and `quality` are Capitalized, and the per-finding fields are exactly those defined in the Finding Format. The schema is intentionally general-purpose; downstream callers map it into their own schemas.
+The JSON file is the post-Phase-3 findings plus test plan assessments, using the **same vocabulary** as the markdown report — `severity` and `quality` are Capitalized, and the per-finding fields are exactly those defined in the Finding Format. The schema is intentionally general-purpose; downstream callers map it into their own schemas.
 
 ```json
 {
@@ -355,7 +353,7 @@ The JSON file is the post-Phase-3 findings plus test plan assessments, using the
 |-------|------|----------------|
 | `overall` | `"CRITICAL"` \| `"MAJOR"` \| `"MINOR"` \| `"NIT"` | Phase 3 Overall assessment, using the same thresholds. |
 | `stack` | array of `"D<digits>"` | Ordered list of diff numbers in the stack (Phase 1 output). |
-| `findings[].id` | int | Sequential ID assigned in Phase 3 validation. **Contract: IDs are 1-based, contiguous, and unique across the findings array** — they match the conversational review's `[1]`, `[2]`, `[3]` numbering. |
+| `findings[].id` | int | Sequential ID assigned in Phase 3 validation. **Contract: IDs are 1-based, contiguous, and unique across the findings array** — they match the markdown report's `[1]`, `[2]`, `[3]` numbering. |
 | `findings[].diff` | `"D<digits>"` | Diff that owns the finding. Non-empty after trim. |
 | `findings[].file` | string | File path as shown in the diff changeset. Non-empty after trim. |
 | `findings[].line` | int (1-based, > 0) | New-side line number. Always a whole integer strictly greater than zero — never `0`, `-1`, `42.5`, or `"42"`. |
@@ -395,10 +393,12 @@ Present the action menu and execute the user's choice. See [jf-suggest-workflow.
 
 If assessment is 🟢 **NIT**, skip the menu: "Stack looks clean. No critical or major issues found. Ship it."
 
-<!-- LOCAL MODIFICATION (not upstream) — see ../TODO.md before re-vendoring. -->
-The action menu **always** includes: (1) save the report as a private, editable Meta Artifact Rich Doc (`meta artifacts.doc create`), (2) apply fixes via jf suggest, and (3) suggest improved test plans as comments (when any test plan is Weak or Missing). Additional contextual options (sl amend, post comments, etc.) may be added.
+The action menu **always** includes: (1) save to paste, (2) apply fixes via jf suggest, and (3) suggest improved test plans as comments (when any test plan is Weak or Missing). Additional contextual options (sl amend, post comments, etc.) may be added.
 
-For a saved review, follow the technical-writing skill and return the Rich Doc link. Use another format only if explicitly requested. Leave the explicit `--json` workflow unchanged.
+After presenting the report, offer to save to a Phabricator paste:
+```bash
+echo '<full report text>' | pastry -t "diff-stack-review: <stack summary>" --md
+```
 
 User can request revert anytime — see [revert-procedures.md](./references/revert-procedures.md).
 
@@ -415,7 +415,7 @@ When the user chooses "post findings as comments," use `meta phabricator.diff` t
 
 1. **Top-level summary** (one terse line):
    ```bash
-   meta phabricator.diff comment -n D<number> -m "diff-stack-review: <verdict> | <N> critical, <N> major, <N> minor | <report_link>"
+   meta phabricator.diff comment -n D<number> -m "diff-stack-review: <verdict> | <N> critical, <N> major, <N> minor | <paste_link>"
    ```
 
 2. **Each finding as an inline comment:**

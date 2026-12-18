@@ -43,7 +43,7 @@ Scripts go in `fbcode/tools/data_party_tool/generation/` with targets in `genera
 | [upload-reference.md](references/upload-reference.md) | PixelCloud upload, Manifold upload, Everstore/OIL handle resolution, video ID resolution, CDN URL refresh |
 | [export-reference.md](references/export-reference.md) | Google Apps Script auto-append, CSV/clipboard export, Google Sheets setup |
 | [ai-annotate-reference.md](references/ai-annotate-reference.md) | AI-judge workflow — Claude (images/text) and Gemini (video/audio) auto-annotation, batch sizing, Plugboard API |
-| [analyze-reference.md](references/analyze-reference.md) | Analysis reports — statistics, embedded media gallery, editable Rich Docs |
+| [analyze-reference.md](references/analyze-reference.md) | Analysis reports — statistics, embedded media gallery, `/visualize` integration |
 | [retrieve-reference.md](references/retrieve-reference.md) | Recover scripts from PixelCloud URLs, HTML extraction, CONFIG/DATA JSON parsing |
 | [refresh-reference.md](references/refresh-reference.md) | Refresh expired CDN URLs, `--handle-map` / `--video-id-map`, re-upload workflow |
 | [suggestions-reference.md](references/suggestions-reference.md) | Post-upload improvement suggestions to offer users |
@@ -275,14 +275,13 @@ config = DataPartyConfig(
 
 When the user wants to **analyze**, **summarize**, or **visualize results** from completed annotations, follow the analyze workflow. Activate when the user says things like "analyze these results", "summarize annotation results", "visualize results from", "visualize [spreadsheet URL]", or provides a spreadsheet URL that contains completed annotation data (see [Workflow Routing](#workflow-routing) for auto-detection signals).
 
-<!-- LOCAL MODIFICATION (not upstream) — see ../TODO.md before re-vendoring. -->
-**Always read [references/analyze-reference.md](references/analyze-reference.md)** for source gathering, analysis, media and report preparation. The written report defaults to an editable Meta Artifact Rich Doc. The interactive annotation page is a separate tool, not the report.
+**Always read [references/analyze-reference.md](references/analyze-reference.md)** for the detailed step-by-step workflow, including source gathering, data analysis patterns, media embedding, and `/visualize` integration.
 
 **Quick overview:**
 1. **Gather sources** — annotation spreadsheet (Google Sheet URL), PixelCloud URL for context, original guidelines, **and media source** (Manifold paths, Everstore handles, or CDN URLs for embedding in the report)
 2. **Load data** — read annotation data directly via `google_api.py` (NOT `knowledge_load` — see Step 2 for the exact commands). Load PixelCloud context and resolve media URLs in parallel.
 3. **Analyze** — compute pass rates per dimension, identify failure patterns, pull sample failures
-4. **Write the report** — use `meta artifacts.doc create` with distribution charts, stats tables and a failure case gallery with embedded media. Use a different format only on explicit request.
+4. **Visualize** — invoke `/visualize` to create a professional report with distribution charts, stats tables, and failure case gallery **with embedded media**
 
 ## AI Annotation (Auto-Annotate with Claude)
 

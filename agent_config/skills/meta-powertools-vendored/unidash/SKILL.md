@@ -147,8 +147,12 @@ When a dashboard has multiple widgets with similar titles:
 
 ## Generate Analysis Report (If the Runtime Supports It, On Request)
 
-<!-- LOCAL MODIFICATION (not upstream) — see ../TODO.md before re-vendoring. -->
-When the user requests a written analysis, create a private, editable Meta Artifact Rich Doc (`meta artifacts.doc create`) and return its link. Follow the technical-writing skill. Use another destination only on explicit request. Do not broaden access without permission.
+When the user asks to save or share the analysis, surface a report summarizing the findings. Adapt to your runtime:
+
+- **Non-interactive runtimes** (e.g., a backend agent that returns results via its final response): embed the report content directly in your final response — dashboard title, widget titles, date range and filters applied, key findings, the data, and source links. Do not attempt interactive artifact-creation flows.
+- **Interactive runtimes** (e.g., Claude Code chat): only when the user explicitly requests a report, offer to create a shareable artifact. Do not generate one automatically.
+  - **Google Doc** (default for team sharing): use the `google-docs` skill to create a doc with the analysis.
+  - **HTML visualization** (for quick sharing / polished view): use the `visualize` skill to produce a styled one-pager uploaded to collab-files (`https://www.internalfb.com/collab-files/view/`).
 
 **Report contents:**
 
@@ -159,7 +163,7 @@ When the user requests a written analysis, create a private, editable Meta Artif
    - Existing DaiQuery notebook link if `daiquery_notebook_id` is present
    - M360 metric link if `mainM360MetricID` is present (`https://www.internalfb.com/intern/metric360/metric/?metric_id=<metric_id>`)
 
-If doc creation fails, report the problem with the key finding and source links. Do not silently substitute another format.
+**Graceful degradation:** if report generation fails, present the analysis inline with source links. Do not block the response on report creation failures.
 
 ## CLI Command Reference
 

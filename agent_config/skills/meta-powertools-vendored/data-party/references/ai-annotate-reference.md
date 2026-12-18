@@ -8,8 +8,7 @@ description: AI-native annotation workflow using Claude subagents to auto-annota
 
 This workflow uses Claude Code's native capabilities (vision, reasoning, structured output) to automatically annotate data party items. Instead of calling an external API, Claude spawns subagent workers that read media directly via the `Read` tool (images) or analyze videos via the `understand_video` MCP tool, evaluate each item against the annotation dimensions, and return structured JSON annotations.
 
-<!-- LOCAL MODIFICATION (not upstream) — see ../../TODO.md before re-vendoring. -->
-The primary output is a private, editable Meta Artifact Rich Doc showing per-dimension statistics, failure case galleries with embedded media, and cross-dimension patterns. Optionally, annotations can also be injected into the generated HTML as `PRE_ANNOTATIONS`, appearing with visual distinction (amber dashed borders, "AI" badges) for interactive human review.
+The primary output is an analysis report (via `/visualize`) showing per-dimension statistics, failure case galleries with embedded media, and cross-dimension patterns. Optionally, annotations can also be injected into the generated HTML as `PRE_ANNOTATIONS`, appearing with visual distinction (amber dashed borders, "AI" badges) for interactive human review.
 
 ## Invocation Patterns
 
@@ -637,15 +636,15 @@ Follow the [Analyze Results Reference](analyze-reference.md) workflow:
 1. **Compute per-dimension statistics** — pass rates, distribution of each rating tier, failure counts
 2. **Identify failure cases** — which items failed on which dimensions, with rationales from the structured notes
 3. **Cross-dimension correlation** — items with 3+ non-top-tier dimensions, common weakness patterns
-4. **Generate report** — follow the technical-writing skill and use `meta artifacts.doc create`, including:
+4. **Generate report** — invoke `/visualize` with the `experiment-report` archetype, including:
    - Executive summary with 3-5 high-level key points (e.g., overall pass rate, worst-performing dimension, number of critical failures, most common failure pattern, notable outliers)
    - Per-dimension results table with distribution bars/charts
-   - **Tabbed gallery** organized by result tier — use tabs for "Failures" (show ALL), "Weak Passes" (show a representative sample), and "Strong Passes" (show a representative sample), each with permitted media (see below)
+   - **Tabbed gallery** organized by result tier — use tabs for "Failures" (show ALL), "Weak Passes" (show a representative sample), and "Strong Passes" (show a representative sample), each with embedded media (using CDN URLs — see below)
    - Cross-dimension pattern analysis
    - Methodology section linking to the data party PixelCloud URL and annotation guidelines
-5. Return the Rich Doc link alongside the data party URL. Do not upload the written report to PixelCloud unless explicitly requested.
+5. **Upload to PixelCloud** and report the URL alongside the data party URL
 
-**Only for an explicitly requested PixelCloud report:** PixelCloud renders HTML inside an iframe with a Content Security Policy that **blocks CDN-loaded scripts** (e.g., Chart.js, D3.js, Mermaid). If you use `<script src="https://cdn.jsdelivr.net/...">`, the script will be silently blocked and charts will render as blank canvases. **Always use pure CSS/SVG charts** in analysis reports uploaded to PixelCloud:
+**PixelCloud CSP Restriction:** PixelCloud renders HTML inside an iframe with a Content Security Policy that **blocks CDN-loaded scripts** (e.g., Chart.js, D3.js, Mermaid). If you use `<script src="https://cdn.jsdelivr.net/...">`, the script will be silently blocked and charts will render as blank canvases. **Always use pure CSS/SVG charts** in analysis reports uploaded to PixelCloud:
 - **Donut charts**: Use CSS `conic-gradient` on a circular div
 - **Bar charts**: Use CSS `width` percentages on `div` elements inside a track
 - **Distribution bars**: Use inline `style="width: {pct}%"` with colored div fills
@@ -655,7 +654,7 @@ Follow the [Analyze Results Reference](analyze-reference.md) workflow:
 
 #### Preparing Media URLs for the Report
 
-For Rich Docs, attach allowed images and videos directly with `--attach`. Link to restricted examples at the source. Only an explicitly requested PixelCloud report needs original CDN URLs instead of attachments.
+The analysis report is uploaded to PixelCloud — it needs **original CDN URLs** from the extracted data, NOT the downloaded local file paths from Step 2.
 
 **Build a gallery items list** by joining pre-annotations with the extracted DATA:
 
@@ -689,7 +688,7 @@ for idx_str, ann in pre_annotations.items():
 
 #### Embedding Media in the Report
 
-Only for an explicitly requested PixelCloud report, embed media from `gallery_items` using the CDN URLs:
+When invoking `/visualize`, embed media from the `gallery_items` structure above using the CDN URLs:
 
 - **Images**: Use `<img src="{item['image_url']}" />` with the CDN URL from the data
 - **Videos**: Use `<video src="{item['video_url']}" controls />` with the CDN URL from the data
@@ -702,7 +701,7 @@ Organize gallery items into **tabs by result tier**: a "Failures" tab (show ALL 
 ### Step 7: Report Results
 
 Report to the user:
-- **Analysis report URL** (primary output) — the document link from Step 6
+- **Analysis report URL** (primary output) — the PixelCloud URL from Step 6
 - Total items annotated by AI
 - Items skipped (missing media, corrupted files)
 - Per-dimension distribution table from Step 5b validation (with calibration warnings if any)
@@ -1105,7 +1104,7 @@ The orchestrator should detect media type from the `MediaConfig` sources (check 
 - **Structured notes format** — notes use `[{Dim Label}: {rating}] {rationale} | [...]` to preserve per-dimension reasoning. Do NOT allow generic summary notes.
 - **Annotator name reflects the model** — use `gemini-{version}` (e.g., `gemini-3-flash`) when Gemini evaluates, `claude-ai` when Claude evaluates directly
 - **Auto-validate calibration** — after collecting results, always check per-dimension distribution. Flag any dimension with >70% same rating as potentially miscalibrated.
-- **Analysis report is the primary output** — after a full AI annotation run, automatically generate the Rich Doc following Step 6. Use the extracted media sources, never invented filenames or references to local paths. Use tabbed gallery: "Failures" (ALL), "Weak Passes" (sample), "Strong Passes" (sample). HTML injection (Step 8) is optional and requires user confirmation.
+- **Analysis report is the primary output** — after a full AI annotation run, automatically generate an analysis report via `/visualize` following Step 6. The report MUST embed media (video/audio/images) using CDN URLs from the extracted data — do NOT use local file paths or fabricate filenames. Use tabbed gallery: "Failures" (ALL), "Weak Passes" (sample), "Strong Passes" (sample). HTML injection (Step 8) is optional and requires user confirmation.
 - **Human review recommended** — AI annotations are suggestions, not ground truth
 - **Image format** — Claude's `Read` tool supports PNG, JPG, GIF, WebP
 - **Video format** — `understand_video` supports MP4, MOV, AVI, WebM, MKV, M4V (max 50 MB raw upload, but keep under 10 MB to preserve audio — see [Video Constraints](#video-constraints))

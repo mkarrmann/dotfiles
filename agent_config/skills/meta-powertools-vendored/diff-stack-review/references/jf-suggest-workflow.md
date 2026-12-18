@@ -6,7 +6,7 @@ Action menu options, jf suggest workflow, comment posting templates, and test pl
 
 After presenting the review report, show the action menu. The following options are **always present**:
 
-1. **Save the full report** — create a private, editable Meta Artifact Rich Doc (`meta artifacts.doc create`) and return the link, unless another format was explicitly requested.
+1. **Save to paste** — save the full report to a Phabricator paste via `pastry`
 2. **Apply fixes via jf suggest** — post code fix suggestions on Phabricator (non-destructive, reviewable)
 3. **Suggest improved test plans** — post proposed test plan as a comment on each diff with a **Weak** or **Missing** test plan (only shown when weak/missing test plans exist)
 
@@ -105,7 +105,7 @@ Post each finding as an **inline Phabricator comment on the exact line** using `
 ### Step 1: Post top-level summary
 
 ```bash
-meta phabricator.diff comment -n D<number> -m "diff-stack-review: <verdict> | <N> critical, <N> major, <N> minor | <report_link>"
+meta phabricator.diff comment -n D<number> -m "diff-stack-review: <verdict> | <N> critical, <N> major, <N> minor | <paste_link>"
 ```
 
 ### Step 2: Post each finding as an inline comment
