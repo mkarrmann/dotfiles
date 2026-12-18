@@ -29,7 +29,7 @@ it, and every mechanism below re-reads for you.
 | A command you launched (build, test, long script) | Run it with `run_in_background: true`. Its completion re-invokes you with the output. If the person needs the result in this reply, finish other work, then `wait`. |
 | A child session you spawned | Its settlement is delivered to you. `wait` only when your answer depends on it. |
 | A Meta object you can read with a `meta` command (a diff, task, job, release, run) | A Signals watch delivered to this session: `meta signals.subscription create --deliver-to=session:$AGENTCLOUD_SESSION_ID --watch='<platform.object action>' … -- <reader flags>`. Read `meta signals.subscription explain --topic wake-yourself` first. |
-| Diffs you submitted | `phabricator-diff-watch`, which sets up those Signals watches for CI and review feedback. |
+| Diffs you submitted | `phabricator-diff-watch`: D-number-scoped events, plus one temporary batched check per session while CI runs. Do not add a separate Signals watch. |
 | One diff or task, with no node attached or overnight | `subscription__add` with an events filter. It needs no node, but wakes on every event for the object, not only on a change. |
 | Nothing announces the change and no reader can see it | One `subscription__add` timer at the time the answer is due, never a recurring one standing in for an event. |
 | Work that must run after this session, or on a schedule | A Metamate automation (`meta metacli.command search --platform=automations --query='<task>'`). Before scheduling agent work, show the exact instruction and get the person's explicit yes. |
@@ -43,11 +43,10 @@ it, and every mechanism below re-reads for you.
 - Prove the reader first: run the same read, with the same flags, on the
   newest existing example, and watch only the fields whose change matters
   (`--columns`, `--identity`).
-- Read `create`'s report. `wake` says what events drive it; `periodic_check`
-  says whether anything re-reads it on a clock. On this account periodic
-  checks have not arrived, so a change its source does not announce surfaces
-  only with the next event. Add one timer only when the source may never
-  announce the change you are waiting for.
+- Read `create`'s `wake` for the primary schedule (event or timer), and
+  `periodic_check` separately for any extra checks. Verify the installed
+  subscription targets the intended object. If a source won't announce the
+  change and there is no schedule, add one one-shot timer.
 - After handling a wake, run its `ack_command`; until then the change stays
   pending and is reported again with the next one. Delete watches you no
   longer need: `meta signals.subscription delete --subscription=<id>`.

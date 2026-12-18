@@ -129,15 +129,15 @@ URL with the session's node and the file's absolute path and line.
 
 ---
 
-## 4. CI events for unpublished drafts
+## 4. CI failures before the run finishes
 
-**Problem.** "Phabricator also sends no CI results for an unpublished draft"
-(`meta signals.subscription explain --topic wake-yourself`). A draft-first
-workflow (submit drafts, let agents fix CI, publish when green) gets no CI wake;
-only the 10-minute safety poll on platform-armed watches can catch it.
+**Problem.** The author receives CI start and finish events for unpublished
+drafts, but an individual workflow can fail while the run is still pending.
+The Gateway draft’s Maven failure and retry were both absent from its event
+stream: it went from in progress to passed.
 
-**Ask.** Either emit CI events for the author's own drafts, or give
-agent-created diff watches the same periodic check platform-armed ones have.
+**Ask.** Emit a diff-scoped event when a new check fails, including on drafts,
+so the author can act before the run finishes without a temporary batch check.
 
 ---
 

@@ -46,7 +46,7 @@ through `agentcloudctl` and the Skills SDK, its supported scripting surfaces
 | `bin/mm-checkout` | `list`: each place's threads, commit and uncommitted count; `new PLACE\|auto`: start a thread in that checkout. Places come from `bin-macos/workspaces`. |
 | `agent_config/skills/metamate-checkouts` | Teaches any agent (in a chat, on the phone, in Slack) to place work with `mm-checkout`. |
 | `bin/metamate-skills-sync` | Keeps `agent_config/skills` installed in Metamate settings (create, install, revise, set-stable, uninstall), less `agent_config/skills-metamate-skip.list`, with `agent_config/skills-metamate` replacing same-named skills. State in `~/.local/state/metamate-skills/state.json`. |
-| `agent_config/skills-metamate/phabricator-diff-watch` | The Metamate version of the diff-watch skill: `scripts/diff_watch.py` makes a CI watch and a comments watch per diff with Signals, delivered to the session. |
+| `agent_config/skills-metamate/phabricator-diff-watch` | `scripts/diff_watch.py` subscribes the session directly to each diff’s CI and review events. Only pending builds need a temporary batch check. |
 | `agent_config/skills-metamate/waiting-without-polling` | The Metamate version of the waiting skill: background tool calls, child settlements, Signals watches, event and timer subscriptions, automations; no sleep loops. |
 | `sync.sh` skill links | Links skills into each harness's own home (`~/.claude/skills`, `~/.agents/skills`, …), none into the checkouts: Metamate's hosted Claude Code loads no `~/.claude/skills` and takes every skill from Metamate settings (`bin/metamate-skills-sync`), so checkout links listed each one twice. It prunes the `~/checkoutN/.claude/skills` links it made before. |
 | `claude_config/hooks/guardrails.py` | `PreToolUse` hook applying `no_new_environments`, `no_foreground_wait` and `destructive_commands` (Omnigent's `blast_radius` deny tier, plus `sl`/`hg` pushes) to Claude sessions Omnigent does not front. Abstains when `$OMNIGENT` is set. |
@@ -67,12 +67,11 @@ through `agentcloudctl` and the Skills SDK, its supported scripting surfaces
 - No guardrails for hosted Codex (its copied `hooks.json` loses path-keyed
   trust) or Muse (its prepared home drops `~/.config/muse`), nor for
   Metamate's own agent (only checked-in tenant policy reaches it).
-- Diff feedback has no periodic check (checked 2026-11-29 on draft
-  D135029377): Signals watches re-read only on Phabricator, CI and land events.
-  CI start and end events do reach the author for a draft, so CI wakes; a
-  signal that fails mid-run surfaces only when the run ends, and a comment or AI
-  finding with the next event. Metamate's own automatic watch, which is
-  events-only too since spec 1444 DEC-30, does not arm for this account.
+- Authors receive CI start and finish events for drafts, not a separate
+  event for every failed check. The Metamate diff watcher batches early
+  failure checks while CI is pending (up to four hours per version on the
+  bound node). Native CI and review events continue without that node.
+  A finding without an event surfaces at the next check of that diff.
 
 ## Verifying
 
