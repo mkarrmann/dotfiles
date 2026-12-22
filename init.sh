@@ -191,13 +191,6 @@ elif [[ "$DOTFILES_PROFILE" == work ]]; then
     fi
   fi
 
-  # The Mac's own T3 Code server, t3@local (launchd, loaded by sync.sh), whose
-  # project is ~/dotfiles: its providers and project. See bin/t3-ensure.
-  if [[ "$(uname -s)" == Darwin ]]; then
-    "$DOTFILES_DIR/bin/t3-ensure" ${force_args[@]+"${force_args[@]}"} ||
-      warn "t3-ensure failed (the Mac's T3 Code server unavailable)"
-  fi
-
   # A work Mac is a client. Retire only a desktop worker we installed, during
   # explicit convergence; sync.sh leaves running jobs alone.
   if [[ "$(uname -s)" == Darwin ]]; then
@@ -351,15 +344,6 @@ fi
 if ! command -v nori &>/dev/null; then
     "$DOTFILES_DIR/bin/install-or-upgrade-nori" && echo "installed nori" \
         || warn "nori install failed"
-fi
-
-# Omnigent TLS front door (macOS only; self-skips elsewhere). Installs caddy
-# and reports whether its local CA is trusted -- it deliberately does not TRUST
-# it here, since that needs sudo and this script runs unattended at login.
-# See bin-macos/omnigent-tls-ensure.
-if [[ "$DOTFILES_PROFILE" == work && "$DOTFILES_SCOPE" == full ]]; then
-  "$DOTFILES_DIR/bin-macos/omnigent-tls-ensure" \
-      || warn "omnigent-tls-ensure failed (desktop app may not connect)"
 fi
 
 if [[ ! -d "$HOME/.oh-my-zsh" ]]; then

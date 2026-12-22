@@ -189,25 +189,20 @@ anything.
 
 | WS  | Contents                                                 |
 | --- | -------------------------------------------------------- |
-| 1   | local terminal (bare nvim) + Chrome + Omnigent + T3 Code |
+| 1   | local terminal (bare nvim) + Chrome + T3 Code            |
 | 2   | nvim in `~/dotfiles` + Chrome + T3 Code                  |
-| 3   | nvim in `~/dev/orchest` + Chrome + T3 Code               |
-| 4   | nvim in `~/repos/omnigent` + Chrome + T3 Code            |
 | 5   | nvim in `~/work/presto` + Chrome + T3 Code               |
 | 6   | nvim in `~/gatech` + Chrome + T3 Code                    |
-| 9   | second-monitor dashboard (Obsidian, Orchest Overview at 30%) |
+| 9   | second-monitor dashboard (Obsidian, Todoist at 30%)      |
 | Z   | overflow / stray sweep (`$mod+z`)              |
 
 Each standard workspace is laid out as one `stacking` container (sway's
-vertical accordion) ordered terminal, Chrome, Omnigent, T3 Code, then anything
-moved there by hand. (The arranger can still put an Orchest sidebar on the
-left, but startup-windows no longer opens one; that branch is dormant.)
+vertical accordion) ordered terminal, Chrome, T3 Code, then anything
+moved there by hand.
 The T3 Code window is a Chrome app window on the desktop's one T3 Code server,
 opened only while `t3@desktop` is enabled; its new threads start in the
 workspace's project, and its sidebar lists every project; see
-`docs/t3code-omnigent.md`. Orchest
-is launched and its Overview claimed by `bin-linux/orchest-open-workspaces`,
-the counterpart of the Mac script of the same name. The stack layout is one
+`docs/t3code-omnigent.md`. The stack layout is one
 constant (`STACK_LAYOUT` in `bin-linux/sway-windows-lib.sh`); `tabbed` is the
 alternative if the stacked title rows grate.
 
@@ -243,7 +238,7 @@ supplies what AeroSpace does not:
   so they need no title matching or creation-order polling. The class must be a
   valid GTK application id — ghostty silently falls back to its default
   otherwise, so `startup-windows` validates every slot before launching.
-- Chrome and Omnigent cannot carry a per-window identity (Chrome's second
+- Chrome cannot carry a per-window identity (Chrome's second
   window inherits the first's `--class`), so they are claimed by sway marks.
   Marks are globally unique in sway, which makes double-claiming impossible and
   lets a re-run read back the previous run's claims.
@@ -262,36 +257,15 @@ supplies what AeroSpace does not:
   the sidebar, `bin-linux/sway-auto-stack` (started by `sway_config`, one per
   compositor) moves it into the stack, which the arranger marks
   `sw:<ws>:stack`. This is the Mac's auto-accordion, event-driven.
-- Orchest workspace windows (titled `... Orchest [<id>]`) are not opened, and
-  the sweep parks any on Z like other strays. Under sway the app is an
-  XWayland client with class `@orchest/desktop` and one pid for every window;
-  its Overview window (title `Orchest`, no id) opens on the focused workspace
-  at launch. The prod build is launched as the checkout's own
-  `node_modules/.bin/electron`: sway's exec environment has no `pnpm` on
-  PATH. An Orchest failure is a warning; everything else is still swept and
-  laid out. Electron's default File/Edit/View menu bar is suppressed in the
-  Orchest checkout itself (`Menu.setApplicationMenu(null)`, apps/desktop
-  `main.ts`), since a 300px column cannot afford it.
-- The Overview is the dashboard's Orchest pane, as on the Mac's workspace 11.
-  Its `DASHBOARD_PANES` row carries the `__orchest__` launch sentinel: it is
-  never launched by the dashboard pass but placed and claimed
-  (`sw:9:orchest-overview`) by `orchest-open-workspaces --overview-workspace`,
-  which finds it as the one window of Orchest's pid whose title has no
-  workspace id. Panes are laid out in table order, and a row's optional third
-  field fixes its percentage of the dashboard. Orchest reopens the Overview
-  only at launch, so a closed one is reported by the dashboard pass and comes
-  back with the next Orchest start.
+- The dashboard's Todoist pane launches the native app through the first
+  installed of its desktop entries (snap, Flatpak, or a plain `todoist.desktop`)
+  and matches its window by app_id or class (`todoist`, `com.todoist.Todoist`).
+  These are an unverified guess: if no entry is installed or no window shows
+  up, the run warns once with what it tried and lays out the rest of the
+  dashboard. Fix the row in `DASHBOARD_PANES` or the layout override.
 
-Two Linux-specific constraints are load-bearing:
+Linux-specific constraints that are load-bearing:
 
-- Omnigent is launched through its **desktop entry**, never
-  `/opt/Omnigent/omnigent-desktop-electron` directly, so it inherits
-  `--disable-features=WaylandFractionalScaleV1 --ozone-platform=x11` from
-  `omnigent_config/omnigent-desktop-electron.desktop`. Without them the GUI
-  dies with SIGTRAP under sway: on a first launch on a fractionally scaled
-  output, and on the first parent resize after its update overlay reports an
-  empty height (an upstream `update_overlay.js` bug, still present in 0.13.0).
-  The entry's HACK note has the diagnosis and the removal conditions.
 - With the second monitor unplugged, sway puts workspace 9 on the remaining
   output (the Mac script's `external > any non-main > main` fallback), so the
   dashboard is simply `$mod+9` behind the managed workspaces; the run log says
@@ -321,21 +295,6 @@ Two Linux-specific constraints are load-bearing:
   `bin/nvim-show` itself only knows the `nvim-show-resolver` contract; the nvs
   session list stays the devserver equivalent. Covered end to end by
   `tests/test-nvim-show-resolver-e2e.sh` in a headless sway.
-- Additional Omnigent windows need Omnigent ≥ 0.13.0 and `xdotool`
-  (`sudo apt install xdotool`). The app is single-instance, a deep link reuses
-  an existing window, and a second launch only focuses one, so the
-  Server ▸ New Window accelerator (Ctrl+Shift+N, added in 0.13.0 — 0.10.0's
-  menu item had none) is synthesized, the same thing the Mac script does by
-  clicking that menu item via AppleScript. Omnigent runs as an XWayland client
-  (see the launcher override), and `wtype`'s virtual keyboard loses its
-  modifiers on the way through XWayland, so the keystroke goes in via XTEST
-  (`xdotool`); `wtype` is used only if the app is ever run as a native Wayland
-  client again. Omnigent slots are reconciled after every other slot so no
-  window is still mapping when the keystroke is sent. An install that cannot
-  open more windows (old version, missing tool, a keystroke that opened
-  nothing) is reported once and the remaining Omnigent slots are skipped
-  rather than each waiting out a timeout. To move an installed app to the
-  pinned version: `~/bin/omnigent-desktop-app-ensure --upgrade`.
 
 Regression checks. The first needs no compositor; the second starts a private
 headless sway (pinned to `WLR_BACKENDS=headless`, stub apps only, under its own

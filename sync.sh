@@ -137,36 +137,6 @@ sync_link_dir() {
   shopt -u nullglob
 }
 
-sync_launchd_plist() {
-  local src="$1"
-  local dst="$HOME/Library/LaunchAgents/$(basename "$src")"
-  local label="$(basename "$src" .plist)"
-
-  if [[ ! -f "$src" ]]; then
-    echo "ERROR: launchd plist source missing: $src" >&2
-    return 1
-  fi
-
-  # Up-to-date copy: nothing to do.
-  if [[ -f "$dst" ]] && cmp -s "$src" "$dst"; then
-    return 0
-  fi
-
-  cp "$src" "$dst"
-  echo "synced $dst"
-
-  # bootout is harmless if the job isn't loaded; bootstrap (re)loads it
-  # under the user's GUI domain so it runs at next login automatically.
-  # This restart happens ONLY when the plist content changed — i.e. you
-  # edited it and are reflecting that edit, which requires a reload.
-  launchctl bootout "gui/$UID/$label" 2>/dev/null || true
-  if launchctl bootstrap "gui/$UID" "$dst" 2>/dev/null; then
-    echo "loaded $label"
-  else
-    echo "WARNING: launchctl bootstrap $label failed" >&2
-  fi
-}
-
 retire_launchd_plist() {
   local label="$1"
   local dst="$HOME/Library/LaunchAgents/${label}.plist"
@@ -1023,51 +993,19 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   # AeroSpace
   link_one "$DOTFILES_DIR/aerospace.toml" "$HOME/.aerospace.toml"
 
-  # T3 Code windows' browser: Chrome's reserved shortcuts off T3 Code's.
-  "$DOTFILES_DIR/bin-macos/t3-browser-shortcuts" ||
-    echo "WARNING: t3-browser-shortcuts failed (T3 Code's Cmd+N and the like stay the browser's)" >&2
-  # ... and its links into your Chrome, through t3code/link-forwarder.
-  "$DOTFILES_DIR/bin-macos/t3-open-in-chrome" --install ||
-    echo "WARNING: t3-open-in-chrome --install failed (links from T3 Code stay in its browser)" >&2
-
   # SketchyBar
   mkdir -p "$HOME/.config/sketchybar/plugins"
   link_one "$DOTFILES_DIR/sketchybar/sketchybarrc" "$HOME/.config/sketchybar/sketchybarrc"
   sync_link_dir "$DOTFILES_DIR/sketchybar/plugins" "$HOME/.config/sketchybar/plugins" "*"
 
-  # Orchest plugin manifest. Generated rather than symlinked, like its Linux
-  # counterpart: the workspace attribution is already declared by
-  # bin-macos/workspaces, so it is derived from there instead of restated.
-  # Replaces the symlink this used to install; the renderer writes a real file.
-  mkdir -p "$HOME/Library/Application Support/@orchest/desktop"
-  orchest_manifest="$HOME/Library/Application Support/@orchest/desktop/plugins.json"
-  [[ -L "$orchest_manifest" ]] && rm -f "$orchest_manifest"
-  "$DOTFILES_DIR/bin-macos/orchest-plugins-render" \
-    "$DOTFILES_DIR/orchest_plugins.macos.json" \
-    "$orchest_manifest" ||
-    echo "WARNING: Orchest plugin manifest rendering failed" >&2
-
-  # Launchd jobs. Plists are copied (not symlinked) — launchd's behavior
-  # across system upgrades is more predictable when the file is
-  # materialized. sync_launchd_plist only reloads a job when its plist
-  # content actually changed.
   if [[ "$DOTFILES_PROFILE" == work && "$DOTFILES_SCOPE" == full ]]; then
-    mkdir -p "$HOME/Library/LaunchAgents" \
-             "$HOME/.local/state/omnigent-host" \
-             "$HOME/.local/state/omnigent-tls" \
-             "$HOME/.local/state/omnigent-tunnel" \
-             "$HOME/.local/state/t3-local" \
-             "$HOME/.local/state/omnigent-opencode"
-    sync_launchd_plist "$DOTFILES_DIR/launchd/com.mkarrmann.omnigent-host.plist"
-    sync_launchd_plist "$DOTFILES_DIR/launchd/com.mkarrmann.omnigent-tls.plist"
-    # Owns OMNIGENT_PORT. Supervised rather than run from a Ghostty window
-    # because `omnigent stop`/`omnigent update` kill whatever holds :6767.
-    sync_launchd_plist "$DOTFILES_DIR/launchd/com.mkarrmann.omnigent-tunnel.plist"
-    # The Mac's own T3 Code server, t3@local (bin/t3-ensure, docs/t3code-omnigent.md).
-    sync_launchd_plist "$DOTFILES_DIR/launchd/com.mkarrmann.t3-local.plist"
-    # T3 Code's Omnigent provider sessions between T3 Code's visits
-    # (services/omnigent-opencode); bin/t3-ensure restarts it on code changes.
-    sync_launchd_plist "$DOTFILES_DIR/launchd/com.mkarrmann.omnigent-opencode.plist"
+    # The work Mac no longer runs Omnigent or T3 Code at login: no desktop
+    # window, local proxy, TLS front door, execution host, or T3 Code server.
+    retire_launchd_plist "com.mkarrmann.omnigent-host"
+    retire_launchd_plist "com.mkarrmann.omnigent-tls"
+    retire_launchd_plist "com.mkarrmann.omnigent-tunnel"
+    retire_launchd_plist "com.mkarrmann.t3-local"
+    retire_launchd_plist "com.mkarrmann.omnigent-opencode"
     # The Omnigent server moved to the HUB devserver (systemd omnigent-server).
     # Retire the old Mac-local server job so it can't bind :6767 and collide with
     # the local failover proxy that exposes the HUB server on Mac localhost.
@@ -1224,15 +1162,6 @@ if [[ "$DOTFILES_PROFILE" == desktop && "$DOTFILES_SCOPE" == full && "$(uname -s
     "$HOME/.local/share/applications/omnigent-desktop-electron.desktop"
   command -v update-desktop-database >/dev/null 2>&1 &&
     update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
-
-  # Orchest plugin manifest. Generated rather than symlinked like the macOS
-  # one: the Omnigent bridge attributes a session to a workspace by its cwd,
-  # and that mapping is already declared by the sway layout table, so it is
-  # derived from there instead of restated here.
-  "$DOTFILES_DIR/bin-linux/orchest-plugins-render" \
-    "$DOTFILES_DIR/orchest_plugins.linux.json" \
-    "$HOME/.config/@orchest/desktop/plugins.json" ||
-    echo "WARNING: Orchest plugin manifest rendering failed" >&2
 fi
 
 # Nori

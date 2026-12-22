@@ -413,10 +413,10 @@ class InitProfileTest(ProfileFixture):
         for helper in (
             "bootstrap-plugins", "omnigent-version-ensure", "omnigent-dvsc-ensure",
             "omnigent-config-ensure", "omnigent-codex-login-ensure",
-            "omnigent-agents-ensure", "omnigent-tls-ensure",
+            "omnigent-agents-ensure",
         ):
             self.assertTrue(any(line.startswith(helper + " ") for line in calls), calls)
-        forbidden = ("systemctl ", "omnigent-hub discover ", "omnigent-hub cache-routing ", "omnigent-onboard-check ", "aws-agent-toolkit-ensure ")
+        forbidden = ("systemctl ", "omnigent-hub discover ", "omnigent-hub cache-routing ", "omnigent-onboard-check ", "aws-agent-toolkit-ensure ", "omnigent-tls-ensure ", "t3-ensure ")
         self.assertFalse(any(line.startswith(forbidden) for line in calls), calls)
         self.assertFalse(any(line.startswith("omnigent-watcher ") for line in calls), calls)
         self.assertEqual(sum(line.startswith("uv sync --frozen --all-groups ") for line in calls), 2, calls)
@@ -471,9 +471,6 @@ class SyncProfileTest(ProfileFixture):
             "systemd/t3@.service",
             "systemd/nvs@.service", "systemd/nvs-control.socket", "systemd/nvs-control@.service",
             "omnigent_config/omnigent-desktop-electron.desktop",
-            "launchd/com.mkarrmann.omnigent-host.plist",
-            "launchd/com.mkarrmann.omnigent-tls.plist",
-            "launchd/com.mkarrmann.omnigent-tunnel.plist",
         )
         for source in sources:
             path = self.dotfiles / source
@@ -813,17 +810,17 @@ class SyncProfileTest(ProfileFixture):
         self.assertIn("bad-yaml-skill: single-line 'description:' has an unquoted ': '", result.stderr)
         self.assertNotIn("good-yaml-skill", result.stderr)
 
-    def test_work_mac_sync_keeps_launchd_and_internal_helpers(self):
+    def test_work_mac_sync_retires_omnigent_and_t3_launchd_jobs(self):
         self.env["DOTFILES_PROFILE"] = "work"
         self.env["TEST_PLATFORM"] = "Darwin"
         self.assert_success(self.run_script(self.script))
         calls = self.calls()
         for helper in ("omnigent-config-ensure", "omnigent-codex-login-ensure"):
             self.assertTrue(any(line.startswith(helper + " ") for line in calls), calls)
-        for service in ("omnigent-host", "omnigent-tls", "omnigent-tunnel"):
-            plist = self.home / "Library/LaunchAgents" / f"com.mkarrmann.{service}.plist"
-            self.assertTrue(plist.is_file())
-            self.assertTrue(any(line.startswith("launchctl bootstrap ") and str(plist) in line for line in calls), calls)
+        self.assertFalse(any(line.startswith("launchctl bootstrap ") for line in calls), calls)
+        for service in ("omnigent-host", "omnigent-tls", "omnigent-tunnel", "omnigent-opencode", "t3-local"):
+            self.assertTrue(any(line.startswith("launchctl bootout ") and f"com.mkarrmann.{service}" in line for line in calls), calls)
+            self.assertFalse((self.home / "Library/LaunchAgents" / f"com.mkarrmann.{service}.plist").exists())
         self.assertFalse(any(line.startswith("systemctl ") for line in calls), calls)
         self.assertFalse((self.home / ".config/environment.d/omnigent.conf").exists())
         settings = json.loads(self.settings.read_text())
