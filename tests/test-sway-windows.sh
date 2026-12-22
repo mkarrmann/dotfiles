@@ -15,7 +15,9 @@
 #   * ghostty accepts an invalid --class and falls back to its default, which
 #     would collapse every managed terminal onto one app_id.
 #   * A slot must never steal a window another slot already claimed.
-#   * Omnigent's update overlay must never satisfy a slot.
+#   * A dashboard pane can name several identities (Todoist's is a guess) and
+#     several desktop entries; none of them installed is one warning that says
+#     what was tried and where to change it, and the run goes on.
 #   * The Omnigent desktop entry carries --disable-features=WaylandFractionalScaleV1
 #     and --ozone-platform=x11; losing either means the GUI dies with SIGTRAP
 #     (on a fresh profile, or on the first parent resize, respectively). It also
@@ -66,67 +68,64 @@ body=$(extract_fn "$ARRANGE" ordered_ids)
 eval "$body"
 
 # A snapshot in the shape sway produces: Chrome under XWayland (null app_id,
-# class "Google-chrome"), Omnigent plus its update overlay, a managed terminal,
-# a stray window, and a window already claimed by another workspace.
+# class "Google-chrome"), a claimed T3 Code --app window, a managed terminal,
+# a stray window, and windows of the same kind claimed and unclaimed.
 SNAP=$(cat <<'JSON'
 [
   {"id":10,"ws":"1","app_id":"sway-ws.term.local","class":null,"title":"nvim","marks":[],"pid":1},
   {"id":11,"ws":"1","app_id":null,"class":"Google-chrome","title":"New Tab - Google Chrome","marks":["sw:1:chrome"],"pid":2},
-  {"id":12,"ws":"1","app_id":"omnigent","class":null,"title":"Some conversation","marks":["sw:1:omnigent"],"pid":3},
-  {"id":13,"ws":"1","app_id":"omnigent","class":null,"title":"Omnigent Update","marks":[],"pid":4},
+  {"id":12,"ws":"1","app_id":"chrome-local.t3.localhost__-Default","class":null,"title":"T3 Code (Beta)","marks":["sw:1:t3"],"pid":3},
   {"id":14,"ws":"1","app_id":"org.gnome.Calculator","class":null,"title":"Calculator","marks":[],"pid":5},
   {"id":15,"ws":"2","app_id":null,"class":"Google-chrome","title":"Docs","marks":[],"pid":6},
   {"id":16,"ws":"2","app_id":null,"class":"Google-chrome","title":"Who's using Chrome?","marks":[],"pid":7},
-  {"id":17,"ws":"Z","app_id":"omnigent","class":null,"title":"Parked","marks":[],"pid":8}
+  {"id":17,"ws":"Z","app_id":"chrome-x.t3.localhost__-Default","class":null,"title":"Parked","marks":[],"pid":8}
 ]
 JSON
 )
+APP_WINDOW='((.app_id // "") | startswith("chrome-"))'
 
 echo "== app matchers =="
 check "Chrome is found via its XWayland class, not app_id" \
   "11 15 16" "$(window_ids_matching "$SNAP" "$CHROME_MATCH_JQ" "" | tr '\n' ' ' | sed 's/ $//')"
 check "the Chrome profile picker is excluded by title" \
   "11 15" "$(window_ids_matching "$SNAP" "$CHROME_MATCH_JQ" "$CHROME_INVALID_TITLE_RE" | tr '\n' ' ' | sed 's/ $//')"
-check "Omnigent matches, minus the update overlay" \
-  "12 17" "$(window_ids_matching "$SNAP" "$OMNIGENT_MATCH_JQ" "$OMNIGENT_INVALID_TITLE_RE" | tr '\n' ' ' | sed 's/ $//')"
 
 echo "== slot claiming =="
 check "an unclaimed Chrome window is offered" \
   "15" "$(unclaimed_window_id "$SNAP" "$CHROME_MATCH_JQ" "$CHROME_INVALID_TITLE_RE")"
 check "a window another workspace claimed is never offered" \
-  "17" "$(unclaimed_window_id "$SNAP" "$OMNIGENT_MATCH_JQ" "$OMNIGENT_INVALID_TITLE_RE")"
-check "the update overlay is never offered as a slot" \
-  "" "$(unclaimed_window_id "$SNAP" '(.title == "Omnigent Update")' "$OMNIGENT_INVALID_TITLE_RE")"
-check "the connection loader is never offered as a slot" \
-  "" "$(unclaimed_window_id '[{"id":20,"ws":"1","app_id":null,"class":"omnigent","title":"Opening Omnigent","marks":[],"pid":9}]' \
-          "$OMNIGENT_MATCH_JQ" "$OMNIGENT_INVALID_TITLE_RE")"
-check "id lookup by mark" "12" "$(id_with_mark "$SNAP" "sw:1:omnigent")"
+  "17" "$(unclaimed_window_id "$SNAP" "$APP_WINDOW" "")"
+check "id lookup by mark" "12" "$(id_with_mark "$SNAP" "sw:1:t3")"
 check "id lookup by app_id" "10" "$(id_with_app_id "$SNAP" "sway-ws.term.local")"
 check "workspace lookup" "2" "$(workspace_of "$SNAP" 15)"
 
-# The desktop entry declares StartupWMClass=Omnigent, but the live Wayland
-# window reports app_id "omnigent" (verified against a running app). A
-# case-sensitive matcher anchored on the capitalised name finds nothing at all,
-# which would leave every Omnigent slot permanently empty.
-CASE_SNAP=$(cat <<'JSON'
+echo "== dashboard identity lookup =="
+# Todoist's Electron app may report "Todoist" as an X11 class, "todoist" or
+# "com.todoist.Todoist" as an app_id; its pane lists the candidates.
+DASH_ID_SNAP=$(cat <<'JSON'
 [
-  {"id":1,"ws":"1","app_id":"omnigent","class":null,"title":"wayland","marks":[],"pid":1},
-  {"id":2,"ws":"1","app_id":"Omnigent","class":null,"title":"capitalised","marks":[],"pid":2},
-  {"id":3,"ws":"1","app_id":null,"class":"Omnigent","title":"xwayland","marks":[],"pid":3}
+  {"id":60,"app_id":"obsidian","class":null,"marks":[]},
+  {"id":61,"app_id":null,"class":"Todoist","marks":[]},
+  {"id":62,"app_id":"com.todoist.Todoist","class":null,"marks":["sw:9:todoist"]},
+  {"id":63,"app_id":null,"class":"Google-chrome","marks":["sw:1:chrome"]},
+  {"id":64,"app_id":null,"class":"Google-chrome","marks":[]},
+  {"id":65,"app_id":null,"class":null,"marks":[]}
 ]
 JSON
 )
-check "Omnigent matches in either case, on app_id or class" \
-  "1 2 3" "$(window_ids_matching "$CASE_SNAP" "$OMNIGENT_MATCH_JQ" "" | tr '\n' ' ' | sed 's/ $//')"
-
-echo "== dashboard identity lookup =="
-check "matches a native Wayland pane by app_id" "12" "$(id_with_app_identity "$SNAP" omnigent)"
-check "matches an XWayland pane by class, case-insensitively" "11" "$(id_with_app_identity "$SNAP" google-chrome)"
-check "is anchored: a prefix does not match a longer id" "" "$(id_with_app_identity "$SNAP" omni)"
+check "matches a native Wayland pane by app_id" "60" "$(id_with_app_identity "$DASH_ID_SNAP" obsidian)"
+check "matches an XWayland pane by class, case-insensitively" "63" "$(id_with_app_identity "$DASH_ID_SNAP" google-chrome)"
+check "is anchored: a prefix does not match a longer id" "" "$(id_with_app_identity "$DASH_ID_SNAP" obs)"
+check "any of several identities matches, the lowest id first" \
+  "61" "$(id_with_app_identity "$DASH_ID_SNAP" todoist,com.todoist.Todoist)"
+check "an empty identity in the list matches no window without one" \
+  "" "$(id_with_app_identity "$DASH_ID_SNAP" ',nothing,')"
 # A dashboard pane must never take a window a standard workspace has claimed:
 # the same app can legitimately fill both kinds of slot.
 check "unclaimed lookup skips a window another slot holds" \
-  "15" "$(unclaimed_id_with_app_identity "$SNAP" google-chrome)"
+  "64" "$(unclaimed_id_with_app_identity "$DASH_ID_SNAP" google-chrome)"
+check "and does so across several identities" \
+  "" "$(unclaimed_id_with_app_identity "$DASH_ID_SNAP" com.todoist.Todoist)"
 check "unclaimed lookup returns nothing when every match is claimed" \
   "" "$(unclaimed_id_with_app_identity '[{"id":5,"app_id":"obsidian","class":null,"marks":["sw:9:obsidian"]}]' obsidian)"
 
@@ -134,8 +133,7 @@ echo "== new-window detection (the shipped wait_for_new_window, canned snapshots
 # A fresh session has NO window of a given app yet, so the before-set is
 # empty. The first implementation used `awk 'NR==FNR{...}' before current`,
 # which treats the whole second file as the first when the first is empty:
-# nothing was ever reported new, and every Chrome and Omnigent slot failed on
-# first login. Drive the real function rather than a copy of its arithmetic.
+# nothing was ever reported new, and every Chrome slot failed on first login. Drive the real function rather than a copy of its arithmetic.
 FAKE_SNAP=""
 snapshot_windows() { printf '%s' "$FAKE_SNAP"; }
 c37='{"id":37,"ws":"1","app_id":null,"class":"Google-chrome","title":"Docs","marks":[],"pid":1}'
@@ -205,17 +203,17 @@ else
 fi
 
 echo "== stray sweep =="
-KEEP_MARKS=$'sw:1:chrome\nsw:1:omnigent'
+KEEP_MARKS=$'sw:1:chrome\nsw:1:t3'
 KEEP_APPS='sway-ws.term.local'
 check "sweeps only windows the current table does not claim" \
-  "13 14 15 16" "$(stray_window_ids "$SNAP" '^(1|2)$' "$KEEP_MARKS" "$KEEP_APPS" | sort -n | tr '\n' ' ' | sed 's/ $//')"
+  "14 15 16" "$(stray_window_ids "$SNAP" '^(1|2)$' "$KEEP_MARKS" "$KEEP_APPS" | sort -n | tr '\n' ' ' | sed 's/ $//')"
 check "the overflow workspace is never swept" \
   "" "$(stray_window_ids "$SNAP" '^(1|2)$' "$KEEP_MARKS" "$KEEP_APPS" | grep -x 17 || true)"
 # Claims are checked against the table as it is now, not against "any sw:
 # mark ever": a slot removed from the table must lose its window, and a
 # renamed terminal slot must lose the old terminal.
 check "a slot deleted from the table retires its window" \
-  "11" "$(stray_window_ids "$SNAP" '^1$' $'sw:1:omnigent' "$KEEP_APPS" | grep -x 11 || true)"
+  "11" "$(stray_window_ids "$SNAP" '^1$' $'sw:1:t3' "$KEEP_APPS" | grep -x 11 || true)"
 check "a renamed terminal slot retires the old terminal" \
   "10" "$(stray_window_ids "$SNAP" '^1$' "$KEEP_MARKS" 'sway-ws.term.renamed' | grep -x 10 || true)"
 check "lists the stale claims to strip from a swept window" \
@@ -231,48 +229,37 @@ rc=$?
 check "gives up after the deadline (exit 1, not a hang)" "1" "$rc"
 
 echo "== layout order =="
-check "workspace 1 orders terminal, chrome, omnigent, then whatever else is tiled" \
+check "workspace 1 orders terminal, chrome, T3 Code, then whatever else is tiled" \
   "10 11 12 14" "$(ordered_ids "$SNAP" 1 | tr '\n' ' ' | sed 's/ $//')"
-check "the update overlay never joins a layout" \
-  "" "$(ordered_ids "$SNAP" 1 | grep -x 13 || true)"
 check "only the ranked slots when asked for them" \
-  "10 11 12" "$(ordered_ids "$SNAP" 1 3 | tr '\n' ' ' | sed 's/ $//')"
+  "10 11 12" "$(ordered_ids "$SNAP" 1 2 | tr '\n' ' ' | sed 's/ $//')"
 
-# The sidebar is the mark holder, else the lowest-id Orchest-titled window;
-# it is never a stack member. An unmanaged floating window (a dialog) is left
-# floating; a managed one that was floated is put back in the stack.
-SIDE_SNAP=$(cat <<'JSON'
+# An unmanaged floating window (a dialog) is left floating; a managed one that
+# was floated is put back in the stack.
+FLOAT_SNAP=$(cat <<'JSON'
 [
   {"id":20,"ws":"1","app_id":"sway-ws.term.local","class":null,"title":"nvim","marks":[],"pid":1,"floating":false},
   {"id":21,"ws":"1","app_id":null,"class":"Google-chrome","title":"Docs","marks":["sw:1:chrome"],"pid":2,"floating":false},
-  {"id":22,"ws":"1","app_id":null,"class":"orchest","title":"Workspace — Orchest [abcd1234]","marks":[],"pid":3,"floating":false},
-  {"id":23,"ws":"1","app_id":null,"class":"orchest","title":"Fix the build — Orchest [0000ffff]","marks":["sw:1:orchest"],"pid":3,"floating":false},
   {"id":24,"ws":"1","app_id":"org.gnome.Calculator","class":null,"title":"Calculator","marks":[],"pid":5,"floating":true},
-  {"id":25,"ws":"1","app_id":"omnigent","class":null,"title":"chat","marks":["sw:1:omnigent"],"pid":6,"floating":true}
+  {"id":25,"ws":"1","app_id":"chrome-local.t3.localhost__-Default","class":null,"title":"T3 Code (Beta)","marks":["sw:1:t3"],"pid":6,"floating":true}
 ]
 JSON
 )
-check "the marked Orchest window is the sidebar even when another has a lower id" \
-  "23" "$(sidebar_id_of "$SIDE_SNAP" 1)"
-check "without a mark, the lowest-id Orchest-titled window is the sidebar" \
-  "22" "$(sidebar_id_of "$(jq -c 'map(.marks -= ["sw:1:orchest"])' <<< "$SIDE_SNAP")" 1)"
-check "the sidebar is excluded; a spare Orchest window and a floated managed slot are stacked" \
-  "20 21 25 22" "$(ordered_ids "$SIDE_SNAP" 1 | tr '\n' ' ' | sed 's/ $//')"
+check "a floated managed slot is stacked" \
+  "20 21 25" "$(ordered_ids "$FLOAT_SNAP" 1 | tr '\n' ' ' | sed 's/ $//')"
 check "an unmanaged floating window is left floating" \
-  "" "$(ordered_ids "$SIDE_SNAP" 1 | grep -x 24 || true)"
+  "" "$(ordered_ids "$FLOAT_SNAP" 1 | grep -x 24 || true)"
 DASH_SNAP='[{"id":40,"ws":"9","app_id":"obsidian","class":null,"title":"vault","marks":["sw:9:obsidian"],"pid":1,"floating":false},
-            {"id":39,"ws":"9","app_id":null,"class":"@orchest/desktop","title":"Orchest","marks":["sw:9:orchest-overview"],"pid":2,"floating":false}]'
+            {"id":39,"ws":"9","app_id":null,"class":"Todoist","title":"Today: Todoist","marks":["sw:9:todoist"],"pid":2,"floating":false}]'
 check "dashboard panes follow DASHBOARD_ORDER, not window id" \
-  "40 39" "$(DASHBOARD_ORDER="obsidian orchest-overview" ordered_ids "$DASH_SNAP" 9 | tr '\n' ' ' | sed 's/ $//')"
+  "40 39" "$(DASHBOARD_ORDER="obsidian todoist" ordered_ids "$DASH_SNAP" 9 | tr '\n' ' ' | sed 's/ $//')"
 check "without an order, dashboard panes fall back to window id" \
   "39 40" "$(DASHBOARD_ORDER="" ordered_ids "$DASH_SNAP" 9 | tr '\n' ' ' | sed 's/ $//')"
-check "the sweep takes Orchest workspace windows too, even one holding a stale sidebar mark" \
-  "20 21 22 23 24 25" "$(stray_window_ids "$SIDE_SNAP" '^1$' "" "" | sort -n | tr '\n' ' ' | sed 's/ $//')"
 
 echo "== ghostty app_id validity =="
 # ghostty silently falls back to com.mitchellh.ghostty on an invalid class, so
 # every value the workspace table can produce has to be checked up front.
-for good in sway-ws.term.local sway-ws.term.omnigent-repo a.b dev.mkarrmann.x.y; do
+for good in sway-ws.term.local sway-ws.term.my-repo a.b dev.mkarrmann.x.y; do
   valid_term_app_id "$good" && pass "valid: $good" || fail "should be valid: $good"
 done
 for bad in obsidian google-chrome "" .leading trailing. 1bad.x "has space.x"; do
@@ -304,9 +291,20 @@ check "the user override wins over the packaged entry, field codes stripped" \
   "/usr/bin/packaged --disable-features=WaylandFractionalScaleV1" "$out"
 out=$(XDG_DATA_HOME="$TMP/missing" XDG_DATA_DIRS="$TMP/sys" desktop_entry_exec x.desktop)
 check "falls back to the packaged entry" "/usr/bin/packaged" "$out"
+# A session started without the profile scripts has no snap or Flatpak export
+# directory in XDG_DATA_DIRS; their entries are found anyway, after the rest.
+mkdir -p "$TMP/home/flatpak/exports/share/applications"
+printf '[Desktop Entry]\nExec=/usr/bin/flatpak run com.example.App @@u %%U @@\n' \
+  > "$TMP/home/flatpak/exports/share/applications/com.example.App.desktop"
+check "a Flatpak export is found though XDG_DATA_DIRS omits it" "/usr/bin/flatpak run com.example.App @@u @@" \
+  "$(XDG_DATA_HOME="$TMP/home" XDG_DATA_DIRS="$TMP/sys" desktop_entry_exec com.example.App.desktop)"
+check "the export directories come after XDG_DATA_HOME and XDG_DATA_DIRS" \
+  "$TMP/home $TMP/sys /var/lib/snapd/desktop $TMP/home/flatpak/exports/share /var/lib/flatpak/exports/share" \
+  "$(XDG_DATA_HOME="$TMP/home" XDG_DATA_DIRS="$TMP/sys:" desktop_entry_dirs | paste -sd' ' -)"
 
-# The real entry must keep carrying both SIGTRAP workarounds (see the HACK note
-# in omnigent_config/omnigent-desktop-electron.desktop for when each can go) and
+# The Omnigent app is no longer one of the layout's windows, but its entry must
+# keep carrying both SIGTRAP workarounds (see the HACK note in
+# omnigent_config/omnigent-desktop-electron.desktop for when each can go) and
 # the debug port that bin-linux/nvim-show-resolver reads window URLs from.
 real=$(desktop_entry_exec omnigent-desktop-electron.desktop 2>/dev/null || true)
 if [[ -z "$real" ]]; then
@@ -321,62 +319,24 @@ else
   done
 fi
 
-echo "== New Window injector follows the window's backend =="
-# An XWayland client (the launcher override's --ozone-platform=x11) carries its
-# identity in .class with a null app_id; a native Wayland client the reverse.
-# wtype's virtual keyboard loses its modifiers through XWayland (verified
-# 2026-09-13: Ctrl+Shift+N arrived as a typed "N"), so the X11 window must get
-# XTEST via xdotool, and a Wayland window must not.
-INJ=$(cat <<'JSON'
-[
-  {"id":1,"ws":"1","app_id":null,"class":"omnigent","title":"Omnigent","marks":[],"pid":1},
-  {"id":2,"ws":"1","app_id":"omnigent","class":null,"title":"Omnigent","marks":[],"pid":2}
-]
-JSON
-)
-check "XWayland Omnigent -> xdotool" "xdotool" "$(new_window_injector "$INJ" 1)"
-check "native Wayland Omnigent -> wtype" "wtype" "$(new_window_injector "$INJ" 2)"
-
-echo "== New Window accelerator version gate =="
-# 0.10.0's Server > New Window item had no accelerator; it exists from 0.13.0.
-# The gate reads the installed package so an old install skips the keystroke
-# path outright instead of timing out once per slot.
-STARTUP="$ROOT/bin-linux/startup-windows"
-body=$(extract_fn "$STARTUP" omnigent_new_window_supported)
-[[ -n "$body" ]] || { echo "could not extract omnigent_new_window_supported from $STARTUP" >&2; exit 1; }
-eval "$body"
-mkdir -p "$TMP/dpkg-bin"
-cat > "$TMP/dpkg-bin/dpkg-query" <<'EOF'
-#!/bin/bash
-[[ -n "${FAKE_OMNIGENT_VERSION:-}" ]] || exit 1
-printf '%s' "$FAKE_OMNIGENT_VERSION"
-EOF
-chmod +x "$TMP/dpkg-bin/dpkg-query"
-gate() { # MIN INSTALLED -> "yes"/"no"
-  ( export PATH="$TMP/dpkg-bin:$PATH" FAKE_OMNIGENT_VERSION="$2"
-    OMNIGENT_NEW_WINDOW_MIN_VERSION="$1"
-    omnigent_new_window_supported && echo yes || echo no )
-}
-check "0.10.0 is below the 0.13.0 minimum" "no" "$(gate 0.13.0 0.10.0)"
-check "0.13.0 meets the minimum" "yes" "$(gate 0.13.0 0.13.0)"
-check "a later release meets the minimum" "yes" "$(gate 0.13.0 0.14.1)"
-check "an empty minimum disables the gate" "yes" "$(gate "" 0.10.0)"
-check "no Debian package installed: let the keystroke try" "yes" "$(gate 0.13.0 "")"
-check "the shipped minimum is the accelerator's first release" "0.13.0" \
-  "$(grep -m1 '^OMNIGENT_NEW_WINDOW_MIN_VERSION=' "$STARTUP" | cut -d= -f2)"
-
 echo "== t3 rows in --print-layout =="
+STARTUP="$ROOT/bin-linux/startup-windows"
 # A private HOME and config dir: the expected workdirs are spelled from it, and
 # no machine-local layout override is read.
 mkdir -p "$TMP/t3-home" "$TMP/t3-config"
 print_layout() { env -u SWAYSOCK HOME="$TMP/t3-home" XDG_CONFIG_HOME="$TMP/t3-config" "$@" "$STARTUP" --print-layout; }
 layout=$(print_layout) || fail "--print-layout exited non-zero"
-check "workspaces 1-6 each declare a window, named after their terminal slot" \
-  '["local","dotfiles","orchest","omnigent-repo","presto","gatech"]' "$(jq -c '[.t3[].slot]' <<< "$layout")"
+check "workspaces 1, 2, 5 and 6 each declare a window, named after their terminal slot" \
+  '["local","dotfiles","presto","gatech"]' "$(jq -c '[.t3[].slot]' <<< "$layout")"
+check "and are the only managed workspaces" '["1","2","5","6"]' "$(jq -c '[.terminals[].workspace]' <<< "$layout")"
+check "the dashboard is Obsidian, then Todoist at 30%" '[["obsidian",null],["todoist",30]]' \
+  "$(jq -c '[.dashboardPanes[] | [.name, .percent]]' <<< "$layout")"
+check "no Orchest or sidebar settings are reported" '[]' \
+  "$(jq -c '[keys[] | select(test("orchest|sidebar"; "i"))]' <<< "$layout")"
 check "all of them on the one server" '"desktop" 3780' \
   "$(jq -c '.t3Server, .t3Port' <<< "$layout" | paste -sd' ')"
 check "a row's project is its terminal's workdir, ~ expanded" \
-  "3 $TMP/t3-home/dev/orchest" "$(jq -r '.t3[] | select(.slot == "orchest") | "\(.workspace) \(.workdir)"' <<< "$layout")"
+  "5 $TMP/t3-home/work/presto" "$(jq -r '.t3[] | select(.slot == "presto") | "\(.workspace) \(.workdir)"' <<< "$layout")"
 printf '%s\n' 'WORKSPACES=("7|term|elsewhere|~/x|true" "7|t3")' 'T3_SERVER=other' 'T3_PORT=4000' > "$TMP/t3-port.sh"
 check "a layout override can rename and move the server" '"other" 4000 "elsewhere"' \
   "$(print_layout SWAY_WINDOWS_LAYOUT="$TMP/t3-port.sh" 2>/dev/null | jq -c '.t3Server, .t3Port, .t3[0].slot' | paste -sd' ')"
@@ -391,7 +351,7 @@ echo "== T3 Code window identity: the browser's profile =="
 # profile whose name merely starts the same; 300 is the everyday Chrome; 400
 # the first profile's browser under XWayland, with an --app window and a regular
 # window (both class Google-chrome; the instance tells them apart, see
-# CHROME_APP_WINDOW_JQ); 500 Orchest; 600 has exited.
+# CHROME_APP_WINDOW_JQ); 600 has exited.
 #
 # A Chrome browser's cmdline is ONE space-joined string with a trailing NUL:
 # Chrome rewrites its process title (verified against the live browser). A
@@ -408,40 +368,38 @@ fake_chrome_proc() { # PID ARG... -> the cmdline Chrome leaves after retitling i
   mkdir -p "$PROC/$pid"; printf '%s\0' "$*" > "$PROC/$pid/cmdline"
 }
 PROFILES=/home/me/.t3-workspace-chrome
-fake_chrome_proc 100 /opt/google/chrome/chrome --no-first-run "--user-data-dir=$PROFILES/orchest" "--app=http://orchest.t3.localhost:3780/pair#token=X"
-fake_chrome_proc 200 /opt/google/chrome/chrome "--user-data-dir=$PROFILES/orchest2" "--app=http://orchest2.t3.localhost:3780/"
+fake_chrome_proc 100 /opt/google/chrome/chrome --no-first-run "--user-data-dir=$PROFILES/presto" "--app=http://presto.t3.localhost:3780/pair#token=X"
+fake_chrome_proc 200 /opt/google/chrome/chrome "--user-data-dir=$PROFILES/presto2" "--app=http://presto2.t3.localhost:3780/"
 fake_chrome_proc 300 /opt/google/chrome/chrome --profile-directory=Default --new-window
-fake_proc 400 /opt/google/chrome/chrome --ozone-platform=x11 "--user-data-dir=$PROFILES/orchest"
-fake_proc 500 /home/me/dev/orchest/node_modules/electron/dist/electron /home/me/dev/orchest/apps/desktop
+fake_proc 400 /opt/google/chrome/chrome --ozone-platform=x11 "--user-data-dir=$PROFILES/presto"
 T3_SNAP=$(cat <<'JSON'
 [
-  {"id":30,"ws":"3","app_id":"chrome-orchest.t3.localhost__pair-Default","class":null,"title":"T3 Code (Beta)","marks":["sw:3:t3"],"pid":100},
-  {"id":31,"ws":"3","app_id":"chrome-orchest.t3.localhost__-Default","class":null,"title":"T3 Code (Beta)","marks":[],"pid":100},
+  {"id":30,"ws":"3","app_id":"chrome-presto.t3.localhost__pair-Default","class":null,"title":"T3 Code (Beta)","marks":["sw:3:t3"],"pid":100},
+  {"id":31,"ws":"3","app_id":"chrome-presto.t3.localhost__-Default","class":null,"title":"T3 Code (Beta)","marks":[],"pid":100},
   {"id":32,"ws":"3","app_id":null,"class":null,"title":"","marks":[],"pid":100},
   {"id":33,"ws":"3","app_id":"google-chrome","class":null,"title":"Pull request - Google Chrome","marks":[],"pid":100},
-  {"id":34,"ws":"7","app_id":"chrome-orchest2.t3.localhost__-Default","class":null,"title":"T3 Code (Beta)","marks":[],"pid":200},
+  {"id":34,"ws":"7","app_id":"chrome-presto2.t3.localhost__-Default","class":null,"title":"T3 Code (Beta)","marks":[],"pid":200},
   {"id":35,"ws":"3","app_id":"google-chrome","class":null,"title":"Docs - Google Chrome","marks":["sw:3:chrome"],"pid":300},
-  {"id":36,"ws":"Z","app_id":null,"class":"Google-chrome","instance":"orchest.t3.localhost__pair","title":"T3 Code (Beta)","marks":[],"pid":400},
-  {"id":40,"ws":"Z","app_id":null,"class":"Google-chrome","instance":"google-chrome (/home/me/.t3-workspace-chrome/orchest)","title":"Pull request - Google Chrome","marks":[],"pid":400},
-  {"id":37,"ws":"3","app_id":null,"class":"@orchest/desktop","title":"x — Orchest [abcd1234]","marks":["sw:3:orchest"],"pid":500},
-  {"id":38,"ws":"3","app_id":"chrome-orchest.t3.localhost__-Default","class":null,"title":"T3 Code (Beta)","marks":[],"pid":600},
+  {"id":36,"ws":"Z","app_id":null,"class":"Google-chrome","instance":"presto.t3.localhost__pair","title":"T3 Code (Beta)","marks":[],"pid":400},
+  {"id":40,"ws":"Z","app_id":null,"class":"Google-chrome","instance":"google-chrome (/home/me/.t3-workspace-chrome/presto)","title":"Pull request - Google Chrome","marks":[],"pid":400},
+  {"id":38,"ws":"3","app_id":"chrome-presto.t3.localhost__-Default","class":null,"title":"T3 Code (Beta)","marks":[],"pid":600},
   {"id":39,"ws":"Z","app_id":"google-chrome","class":null,"title":"New Tab - Google Chrome","marks":[],"pid":300}
 ]
 JSON
 )
 SWAY_WINDOWS_PROC="$PROC"
 check "a profile's --app windows, native and XWayland; not its dialog or browser windows, a sibling profile's, or an exited process's" \
-  "30 31 36" "$(chrome_profile_window_ids "$T3_SNAP" "$PROFILES/orchest" | tr '\n' ' ' | sed 's/ $//')"
+  "30 31 36" "$(chrome_profile_window_ids "$T3_SNAP" "$PROFILES/presto" | tr '\n' ' ' | sed 's/ $//')"
 check "unclaimed: only those holding no sw: mark" \
-  "31 36" "$(chrome_profile_window_ids "$T3_SNAP" "$PROFILES/orchest" unclaimed | tr '\n' ' ' | sed 's/ $//')"
-check "the sibling profile is matched exactly too" "34" "$(chrome_profile_window_ids "$T3_SNAP" "$PROFILES/orchest2")"
-check "the profile is read from Chrome's retitled command line" "$PROFILES/orchest" "$(chrome_user_data_dir 100)"
-check "and from an ordinary argv" "$PROFILES/orchest" "$(chrome_user_data_dir 400)"
+  "31 36" "$(chrome_profile_window_ids "$T3_SNAP" "$PROFILES/presto" unclaimed | tr '\n' ' ' | sed 's/ $//')"
+check "the sibling profile is matched exactly too" "34" "$(chrome_profile_window_ids "$T3_SNAP" "$PROFILES/presto2")"
+check "the profile is read from Chrome's retitled command line" "$PROFILES/presto" "$(chrome_user_data_dir 100)"
+check "and from an ordinary argv" "$PROFILES/presto" "$(chrome_user_data_dir 400)"
 chrome_user_data_dir 300 >/dev/null && fail "a browser without --user-data-dir reported one" || pass "a browser without --user-data-dir has none"
 out=$(chrome_user_data_dir 600 2>&1) && fail "an exited process reported a profile" || check "an exited process has none, silently" "" "$out"
 
 STARTUP="$ROOT/bin-linux/startup-windows"
-for fn in chrome_slot_match reconcile_entry current_claim_marks current_term_app_ids managed_workspaces t3_rows \
+for fn in chrome_slot_match reconcile_entry current_claim_marks current_term_app_ids managed_workspaces t3_rows pane_name \
           t3_pairing_token t3_wait_for_server t3_error_page reconcile_t3 launch; do
   body=$(extract_fn "$STARTUP" "$fn")
   [[ -n "$body" ]] || { echo "could not extract $fn from $STARTUP" >&2; exit 1; }
@@ -461,25 +419,6 @@ unset SWAY_WINDOWS_PROC
 # shellcheck source=../bin-linux/sway-windows-lib.sh
 source "$LIB"
 
-echo "== an Orchest sidebar is told from the orchest slot's T3 Code window (sway-auto-stack) =="
-# sway-auto-stack never stacks a window whose process runs from the Orchest
-# checkout. The orchest slot's T3 Code browser has "orchest" in its profile
-# path and URL, and must still be stacked like any other window.
-body=$(extract_fn "$ROOT/bin-linux/sway-auto-stack" is_orchest_process)
-[[ -n "$body" ]] || { echo "could not extract is_orchest_process" >&2; exit 1; }
-eval "$body"
-ORCHEST_DIR="$HOME/dev/orchest"
-bash -c 'sleep 30; true' --no-first-run "--user-data-dir=$HOME/.t3-workspace-chrome/orchest" \
-  "--app=http://orchest.t3.localhost:3780/pair#token=X" &
-t3_pid=$!
-bash -c 'sleep 30; true' "$ORCHEST_DIR/node_modules/electron/dist/electron" "$ORCHEST_DIR/apps/desktop" &
-orchest_pid=$!
-sleep 0.2
-is_orchest_process "$t3_pid" && fail "the orchest slot's T3 Code browser was taken for Orchest" \
-  || pass "the orchest slot's T3 Code browser is not Orchest"
-is_orchest_process "$orchest_pid" && pass "an Orchest process still is" || fail "an Orchest process was not recognised"
-kill "$t3_pid" "$orchest_pid" 2>/dev/null; wait "$t3_pid" "$orchest_pid" 2>/dev/null
-
 echo "== t3 rows in the reconcile pass (the plan a dry run prints) =="
 # The shipped dispatch and T3 Code reconciler, on an empty tree with the server
 # enabled: each row's plan opens its own host on the one server, in its own
@@ -489,9 +428,9 @@ refresh() { :; }
 systemctl() { [[ "$*" == "--user is-enabled --quiet t3@desktop.service" ]]; }
 DRY_RUN=true; SNAPSHOT='[]'; T3_SERVER=desktop; T3_PORT=3780
 T3_CHROME_CMD=(google-chrome); T3_SCOPE_CMD=(t3-window-scope)
-WORKSPACES=("2|term|dotfiles|~/dotfiles|true" "2|chrome" "2|omnigent" "2|t3" "3|term|orchest|~/dev/orchest|true" "3|t3")
+WORKSPACES=("2|term|dotfiles|~/dotfiles|true" "2|chrome" "2|t3" "5|term|presto|~/work/presto|true" "5|t3")
 T3_ROWS=$(t3_rows)
-for row in "2 dotfiles $HOME/dotfiles" "3 orchest $HOME/dev/orchest"; do
+for row in "2 dotfiles $HOME/dotfiles" "5 presto $HOME/work/presto"; do
   read -r ws slot workdir <<< "$row"
   plan=$(reconcile_entry "$ws|t3")
   launch_line=$(grep 'DRY-RUN launch' <<< "$plan")
@@ -507,28 +446,57 @@ unset -f systemctl
 DRY_RUN=false; T3_SERVER=desktop
 DASHBOARD_WS=9; DASHBOARD_PANES=("obsidian|x")
 claims=$(current_claim_marks)
-grep -qx 'sw:2:t3' <<< "$claims" && grep -qx 'sw:3:t3' <<< "$claims" \
+grep -qx 'sw:2:t3' <<< "$claims" && grep -qx 'sw:5:t3' <<< "$claims" \
   && pass "the sweep keeps each t3 row's claim" || fail "t3 claims missing from: $(tr '\n' ' ' <<< "$claims")"
-check "and adds no terminal or managed workspace" $'sway-ws.term.dotfiles\nsway-ws.term.orchest\n2\n3' \
+check "and adds no terminal or managed workspace" $'sway-ws.term.dotfiles\nsway-ws.term.presto\n2\n5' \
   "$(current_term_app_ids; managed_workspaces)"
 
+echo "== a dashboard pane that cannot be launched is one warning, and the run goes on =="
+# The shipped pane reconciler on an empty tree. Todoist's row is a best guess,
+# so a desktop without any of its entries must say exactly what was tried and
+# where to change it, once, and leave the rest of the dashboard to be built.
+for fn in reconcile_dashboard_pane launch_desktop_entry place; do
+  body=$(extract_fn "$STARTUP" "$fn")
+  [[ -n "$body" ]] || { echo "could not extract $fn from $STARTUP" >&2; exit 1; }
+  eval "$body"
+done
+TODOIST_ROW=$(grep -m1 -oE '"todoist[^"]*"' "$STARTUP" | tr -d '"')
+IFS='|' read -r todoist_ids todoist_cmd _ <<< "$TODOIST_ROW"
+LAYOUT_OVERRIDE="$TMP/layout.sh"; SNAPSHOT='[]'; DASHBOARD_WS=9
+mkdir -p "$TMP/no-apps"
+out=$(XDG_DATA_HOME="$TMP/no-apps" XDG_DATA_DIRS="$TMP/no-apps" reconcile_dashboard_pane "$todoist_ids" "$todoist_cmd"); rc=$?
+check "a pane with no installed entry fails" "1" "$rc"
+check "with one warning" "1" "$(grep -c '^warn ' <<< "$out")"
+warning=$(grep '^warn ' <<< "$out")
+for needle in todoist_todoist.desktop com.todoist.Todoist.desktop todoist.desktop "$TMP/no-apps/applications" \
+              /var/lib/snapd/desktop/applications DASHBOARD_PANES "$LAYOUT_OVERRIDE" "without it"; do
+  [[ "$warning" == *"$needle"* ]] && pass "the warning names $needle" || fail "the warning omits $needle: $warning"
+done
+mkdir -p "$TMP/todoist/flatpak/exports/share/applications"
+printf '[Desktop Entry]\nExec=/usr/bin/flatpak run com.todoist.Todoist\n' \
+  > "$TMP/todoist/flatpak/exports/share/applications/com.todoist.Todoist.desktop"
+out=$(DRY_RUN=true XDG_DATA_HOME="$TMP/todoist" XDG_DATA_DIRS="$TMP/no-apps" reconcile_dashboard_pane "$todoist_ids" "$todoist_cmd"); rc=$?
+check "the first installed entry is launched" "0 [dash:todoist] launching desktop entry com.todoist.Todoist.desktop" \
+  "$rc $(grep '^\[dash:todoist\] launching' <<< "$out")"
+[[ "$out" != *"warn "* ]] && pass "without a warning" || fail "unexpected warning: $out"
+DRY_RUN=false
+
 echo "== a T3 Code window is the last of the stack's slots =="
-# Rank 3 in arrange-workspaces: after the terminal, Chrome and Omnigent, ahead
+# Rank 2 in arrange-workspaces: after the terminal and Chrome, ahead
 # of anything unclaimed, even when it is the oldest window there.
 RANK_SNAP=$(cat <<'JSON'
 [
   {"id":50,"ws":"2","app_id":"chrome-dotfiles.t3.localhost__pair-Default","class":null,"title":"T3 Code (Beta)","marks":["sw:2:t3"],"pid":1,"floating":false},
   {"id":51,"ws":"2","app_id":"sway-ws.term.dotfiles","class":null,"title":"nvim","marks":[],"pid":2,"floating":false},
   {"id":52,"ws":"2","app_id":"google-chrome","class":null,"title":"Docs","marks":["sw:2:chrome"],"pid":3,"floating":false},
-  {"id":53,"ws":"2","app_id":"omnigent","class":null,"title":"chat","marks":["sw:2:omnigent"],"pid":4,"floating":false},
   {"id":54,"ws":"2","app_id":"org.gnome.Calculator","class":null,"title":"Calculator","marks":[],"pid":5,"floating":false}
 ]
 JSON
 )
-check "terminal, Chrome, Omnigent, T3 Code, then the rest" \
-  "51 52 53 50 54" "$(DASHBOARD_ORDER="obsidian orchest-overview" ordered_ids "$RANK_SNAP" 2 | tr '\n' ' ' | sed 's/ $//')"
+check "terminal, Chrome, T3 Code, then the rest" \
+  "51 52 50 54" "$(DASHBOARD_ORDER="obsidian todoist" ordered_ids "$RANK_SNAP" 2 | tr '\n' ' ' | sed 's/ $//')"
 check "T3 Code is among the slots whose order is enforced" \
-  "51 52 53 50" "$(DASHBOARD_ORDER="obsidian orchest-overview" ordered_ids "$RANK_SNAP" 2 3 | tr '\n' ' ' | sed 's/ $//')"
+  "51 52 50" "$(DASHBOARD_ORDER="obsidian todoist" ordered_ids "$RANK_SNAP" 2 2 | tr '\n' ' ' | sed 's/ $//')"
 
 echo "== T3 Code pairing tokens =="
 # Like the real t3 pair, it reaches only the server whose state T3CODE_HOME
@@ -564,7 +532,7 @@ T3_PORT=3780
 for title in dotfiles.t3.localhost dotfiles.t3.localhost:3780; do
   t3_error_page "$title" dotfiles.t3.localhost && pass "'$title' is the error page" || fail "'$title' was not taken for the error page"
 done
-for title in "T3 Code (Beta)" "" "Settings · T3 Code" "Pull request - Google Chrome" orchest.t3.localhost dotfiles.t3.localhost:3781; do
+for title in "T3 Code (Beta)" "" "Settings · T3 Code" "Pull request - Google Chrome" presto.t3.localhost dotfiles.t3.localhost:3781; do
   t3_error_page "$title" dotfiles.t3.localhost && fail "'$title' was taken for the error page" || pass "'$title' is not"
 done
 
@@ -711,7 +679,7 @@ page = lambda url, kind="page": {"type": kind, "url": url, "webSocketDebuggerUrl
 case("the window's page is the one on its own origin past pairing",
      origin + "/draft/1",
      (scope.app_page([page(origin + "/pair#token=x"), page("http://dotfiles.t3.localhost:37800/"),
-                      page("http://orchest.t3.localhost:3780/"), page(origin + "/sw.js", "service_worker"),
+                      page("http://presto.t3.localhost:3780/"), page(origin + "/sw.js", "service_worker"),
                       page(origin + "/draft/1")], origin) or {}).get("url"))
 case("a page still pairing is not taken", None, scope.app_page([page(origin + "/pair")], origin))
 case("a link to another server is the pairing link T3 Code saves a remote environment from",

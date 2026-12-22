@@ -58,12 +58,11 @@ done
 # Format:
 #   term:     ws|term|slot|workdir|command
 #   chrome:   ws|chrome
-#   omnigent: ws|omnigent
 #   t3:       ws|t3
 #
 # A term's app_id is sway-ws.term.<slot> and is set at launch, so it needs no
-# title regex -- the identity IS the match. chrome/omnigent slots are claimed
-# by the mark sw:<ws>:<type>.
+# title regex -- the identity IS the match. chrome slots are claimed by the
+# mark sw:<ws>:chrome.
 #
 # A t3 row gives the workspace a Chrome --app window on the desktop's one T3
 # Code server (t3@T3_SERVER: bin/t3-ensure, systemd/t3@.service), which has
@@ -78,17 +77,10 @@ done
 WORKSPACES=(
   "1|term|local|~|while true; do nvim --cmd 'set title titlestring=local\\ —\\ %t'; sleep 0.5; done"
   "1|chrome"
-  "1|omnigent"
   "1|t3"
   "2|term|dotfiles|~/dotfiles|while true; do nvim --cmd 'set title titlestring=dotfiles\\ —\\ %t'; sleep 0.5; done"
   "2|chrome"
   "2|t3"
-  "3|term|orchest|~/dev/orchest|while true; do nvim --cmd 'set title titlestring=orchest\\ —\\ %t'; sleep 0.5; done"
-  "3|chrome"
-  "3|t3"
-  "4|term|omnigent-repo|~/repos/omnigent|while true; do nvim --cmd 'set title titlestring=omnigent-repo\\ —\\ %t'; sleep 0.5; done"
-  "4|chrome"
-  "4|t3"
   "5|term|presto|~/work/presto|while true; do nvim --cmd 'set title titlestring=presto\\ —\\ %t'; sleep 0.5; done"
   "5|chrome"
   "5|t3"
@@ -104,18 +96,28 @@ SWEEP_WORKSPACE="Z"
 # the compositor's job here, unlike arrange-ws11 which had to resolve the
 # monitor itself. Panes are laid out left-to-right by arrange-workspaces.
 #
-# Format: app_id|launch-command[|percent]
+# Format: identity[,identity...]|launch-command[|percent]
 # Panes are laid out in this order; a percent fixes that pane's share of the
-# dashboard and the rest split what is left. To add a pane, add a row:
+# dashboard and the rest split what is left. A window fills the pane when its
+# app_id or X11 class equals any of the identities (case-insensitively); the
+# first one also names the pane (its mark is sw:<ws>:<first identity>). The
+# launch command `__desktop_entry__ A.desktop B.desktop ...` runs the Exec line
+# of the first of those entries that is installed. To add a pane, add a row:
 #   "google-chrome|google-chrome --new-window https://calendar.google.com"
 #   "sway-ws.term.monitor|ghostty --class=sway-ws.term.monitor -e btop|25"
-# The Orchest Overview is the Mac dashboard's Orchest cell: its window is
-# placed by orchest-open-workspaces, which is what the launch sentinel means.
+#
+# Todoist's identities and entries are a best guess, not yet verified on the
+# desktop: its Linux app is Electron, shipped as the snap `todoist`
+# (todoist_todoist.desktop), the Flatpak com.todoist.Todoist, or an AppImage
+# (whose desktop entry, if any, is named by whatever integrated it). A pane
+# that cannot be launched or whose window never shows up is one warning naming
+# what was tried; the rest of the dashboard is laid out without it. Fix the
+# row here, or reassign DASHBOARD_PANES in the layout override below.
 DASHBOARD_WS=9
 DASHBOARD_LAYOUT=splith
 DASHBOARD_PANES=(
   "obsidian|__desktop_entry__ obsidian.desktop"
-  "${ORCHEST_OVERVIEW_PANE}|${ORCHEST_OVERVIEW_LAUNCH}|30"
+  "todoist,com.todoist.Todoist|__desktop_entry__ todoist_todoist.desktop com.todoist.Todoist.desktop todoist.desktop|30"
 )
 
 CHROME_CMD=(google-chrome --profile-directory=Default --new-window)
@@ -142,27 +144,6 @@ T3_BIN="$HOME/.local/bin/t3"
 T3_HOMES_DIR="$HOME/.t3-workspaces"
 T3_SERVER_WAIT=30
 T3_SCOPE_CMD=("$SCRIPT_DIR/../bin/t3-window-scope")
-OMNIGENT_DESKTOP_ENTRY="omnigent-desktop-electron.desktop"
-# Server > New Window is CmdOrCtrl+Shift+N from desktop 0.13.0 (upstream
-# 55717242, 2026-08-31). 0.10.0's menu item had no accelerator at all, so on
-# an older install no keystroke can open a window and the extra slots are
-# skipped up front instead of each waiting out a timeout. Empty disables the
-# check (the e2e suite runs against stubs, not the package).
-OMNIGENT_NEW_WINDOW_MIN_VERSION=0.13.0
-# The keystroke, per injector; which one runs is decided per window by
-# new_window_injector in sway-windows-lib.sh.
-OMNIGENT_NEW_WINDOW_XDOTOOL_ARGS=(key --clearmodifiers ctrl+shift+n)
-OMNIGENT_NEW_WINDOW_WTYPE_ARGS=(-M ctrl -M shift -k n -m shift -m ctrl)
-
-# Orchest: launched by orchest-open-workspaces, which also claims its Overview
-# window as the dashboard pane (the Mac's --orchest-prod/--orchest-dev flag is
-# the ORCHEST_MODE setting here, so a layout override can choose). No
-# per-workspace sidebar windows are opened. The stack layout comes from
-# sway-windows-lib.sh; an override can reassign it the same way.
-ORCHEST_DIR="${ORCHEST_DIR:-$HOME/dev/orchest}"
-ORCHEST_ENABLED=$([[ -d "$ORCHEST_DIR" ]] && echo true || echo false)
-ORCHEST_MODE=prod
-ORCHEST_PORT="${ORCHEST_PORT:-3100}"
 
 # Machine-local layout override, sourced LAST so it can reassign any of the
 # settings above (WORKSPACES, DASHBOARD_PANES, DASHBOARD_WS, CHROME_CMD, ...).
@@ -178,6 +159,9 @@ if [[ -r "$LAYOUT_OVERRIDE" ]]; then
   source "$LAYOUT_OVERRIDE"
 fi
 # ─────────────────────────────────────────────────────────────────────
+# A dashboard pane's name: the first of its identities.
+pane_name() { echo "${1%%,*}"; }
+
 # One "ws<TAB>slot<TAB>workdir" line per t3 row: the term row on the same
 # workspace names its window (slot) and its project (workdir).
 t3_rows() {
@@ -202,16 +186,16 @@ t3_rows() {
 
 # The table above is the only place the workspace-to-checkout mapping is
 # written down, so anything that needs it reads it from here rather than
-# keeping a copy. sync.sh derives Orchest's Omnigent attribution this way, and
-# bin/t3-ensure and bin/t3-workspace-serve the desktop's T3 Code server and its
-# projects.
+# keeping a copy: bin/t3-ensure and bin/t3-workspace-serve derive the desktop's
+# T3 Code server and its projects this way, and sway-move-to-workspace the
+# settings it forwards to arrange-workspaces.
 # Emitted before the lock and preflight: this reports the DECLARED layout, so
 # it must work with no compositor running.
 if [[ "$PRINT_LAYOUT" == true ]]; then
   command -v jq >/dev/null 2>&1 || { echo "ERROR: jq not found." >&2; exit 1; }
   panes_json=$(for pane in "${DASHBOARD_PANES[@]}"; do
     IFS='|' read -r app_id _ pct <<< "$pane"
-    printf '%s\t%s\n' "$app_id" "$pct"
+    printf '%s\t%s\n' "$(pane_name "$app_id")" "$pct"
   done | jq -Rn '[inputs | split("\t") | { name: .[0], percent: (if .[1] == "" then null else (.[1] | tonumber) end) }]')
   t3_tsv=$(t3_rows) || exit 1
   t3_json=$(printf '%s' "$t3_tsv" | jq -Rn '[inputs | split("\t") | { workspace: .[0], slot: .[1], workdir: .[2] }]')
@@ -223,8 +207,6 @@ if [[ "$PRINT_LAYOUT" == true ]]; then
   done | jq -Rn --arg sweep "$SWEEP_WORKSPACE" --arg dashboard "$DASHBOARD_WS" \
       --arg dashboardLayout "$DASHBOARD_LAYOUT" --argjson dashboardPanes "$panes_json" \
       --arg terminalAppIdPrefix "$TERM_APP_ID_PREFIX" --arg stackLayout "$STACK_LAYOUT" \
-      --argjson sidebarPercent "$SIDEBAR_PERCENT" --argjson sidebarMinWidth "$SIDEBAR_MIN_WIDTH" \
-      --argjson orchestEnabled "$ORCHEST_ENABLED" --arg orchestDir "${ORCHEST_DIR/#\~/$HOME}" \
       --arg t3Server "$T3_SERVER" --argjson t3Port "$T3_PORT" --argjson t3 "$t3_json" '
     {
       sweepWorkspace: $sweep,
@@ -233,10 +215,6 @@ if [[ "$PRINT_LAYOUT" == true ]]; then
       dashboardPanes: $dashboardPanes,
       terminalAppIdPrefix: $terminalAppIdPrefix,
       stackLayout: $stackLayout,
-      sidebarPercent: $sidebarPercent,
-      sidebarMinWidth: $sidebarMinWidth,
-      orchestEnabled: $orchestEnabled,
-      orchestDir: $orchestDir,
       terminals: [inputs | split("\t") | { workspace: .[0], slot: .[1], workdir: .[2] }],
       t3Server: $t3Server,
       t3Port: $t3Port,
@@ -294,26 +272,6 @@ for dep in jq ghostty; do
   command -v "$dep" >/dev/null 2>&1 || { echo "ERROR: $dep not found." >&2; exit 1; }
 done
 
-# A SECOND Omnigent window can only come from a keystroke: the app is
-# single-instance, its deep link REUSES a window already on the same origin
-# (web/electron/src/deepLink.js chooseDeepLinkStrategy), and a plain second
-# launch only focuses the existing window (main.js second-instance handler).
-# The Server > New Window menu item is the only entry point, so its
-# accelerator is synthesized, exactly as the Mac script clicks the same menu
-# item via AppleScript. The injector (xdotool or wtype) is chosen per window
-# and its absence is reported where it is needed.
-#
-# The installed version decides whether that accelerator exists at all.
-OMNIGENT_INSTALLED_VERSION=""
-omnigent_new_window_supported() {
-  [[ -n "$OMNIGENT_NEW_WINDOW_MIN_VERSION" ]] || return 0
-  # Not a Debian install (AppImage, a dev build): nothing to compare against,
-  # so let the keystroke try and the per-run fail-fast below catch it.
-  OMNIGENT_INSTALLED_VERSION=$(dpkg-query -W -f='${Version}' omnigent-desktop-electron 2>/dev/null) || return 0
-  [[ -n "$OMNIGENT_INSTALLED_VERSION" ]] || return 0
-  dpkg --compare-versions "$OMNIGENT_INSTALLED_VERSION" ge "$OMNIGENT_NEW_WINDOW_MIN_VERSION"
-}
-
 # Fail fast on a malformed terminal app_id rather than letting ghostty fall
 # back to its default class, which would silently collapse every managed
 # terminal onto one identity.
@@ -334,7 +292,8 @@ validate_dashboard_panes() {
   local pane app_id cmd pct bad=0
   for pane in "${DASHBOARD_PANES[@]}"; do
     IFS='|' read -r app_id cmd pct <<< "$pane"
-    [[ -n "$app_id" && -n "$cmd" ]] || { echo "ERROR: dashboard pane needs app_id|command: $pane" >&2; bad=1; }
+    [[ -n "$app_id" && "$app_id" != ,* && "$app_id" != *, && "$app_id" != *,,* && -n "$cmd" ]] \
+      || { echo "ERROR: dashboard pane needs identity[,identity...]|command: $pane" >&2; bad=1; }
     [[ -z "$pct" || ( "$pct" =~ ^[0-9]+$ && "$pct" -ge 1 && "$pct" -le 99 ) ]] \
       || { echo "ERROR: dashboard pane percent must be 1-99: $pane" >&2; bad=1; }
   done
@@ -360,11 +319,11 @@ current_claim_marks() {
   local entry ws type rest pane app_id
   for entry in "${WORKSPACES[@]}"; do
     IFS='|' read -r ws type rest <<< "$entry"
-    case "$type" in chrome|omnigent|t3) echo "sw:${ws}:${type}" ;; esac
+    case "$type" in chrome|t3) echo "sw:${ws}:${type}" ;; esac
   done
   for pane in "${DASHBOARD_PANES[@]}"; do
     IFS='|' read -r app_id _ <<< "$pane"
-    echo "sw:${DASHBOARD_WS}:${app_id}"
+    echo "sw:${DASHBOARD_WS}:$(pane_name "$app_id")"
   done
 }
 current_term_app_ids() {
@@ -413,12 +372,18 @@ launch() {
   fi
 }
 
+# launch_desktop_entry LABEL ENTRY... -- launch the first ENTRY that is
+# installed. Returns 2, silently, when none is: the caller knows what the
+# entries were for and says so once.
 launch_desktop_entry() {
-  local entry="$1" exec_line
-  if ! exec_line=$(desktop_entry_exec "$entry"); then
-    warn "no desktop entry found for $entry"
-    return 1
-  fi
+  local label="$1" entry exec_line=""
+  shift
+  for entry in "$@"; do
+    exec_line=$(desktop_entry_exec "$entry") && break
+    exec_line=""
+  done
+  [[ -n "$exec_line" ]] || return 2
+  echo "[$label] launching desktop entry $entry"
   if [[ "$DRY_RUN" == true ]]; then
     echo "  DRY-RUN launch: $exec_line"
     return 0
@@ -433,19 +398,6 @@ create_term() {
   workdir="${workdir/#\~/$HOME}"
   launch app-terminals.slice ghostty "--class=${TERM_APP_ID_PREFIX}${slot}" \
     "--working-directory=$workdir" -e zsh -lc "$cmd"
-}
-
-# Whether Omnigent already has a window we could open another from.
-#
-# Deliberately NOT a pgrep on the binary path: any process whose command line
-# merely mentions that path (a grep, an editor, a shell running this script)
-# is a false positive, and a false positive here skips the initial launch and
-# then tries to synthesize New Window against an app that is not running. The
-# window tree is both the authoritative answer and the thing we actually need.
-omnigent_has_window() {
-  local ids
-  ids=$(window_ids_matching "$SNAPSHOT" "$OMNIGENT_MATCH_JQ" "$OMNIGENT_INVALID_TITLE_RE")
-  [[ -n "$ids" ]]
 }
 
 # ── Reconcile one slot ───────────────────────────────────────────────
@@ -507,60 +459,8 @@ reconcile_term() {
   place "$id" "$ws" "term:$slot"
 }
 
-# Open one more Omnigent window by sending Server > New Window's accelerator
-# to an existing one.
-#
-# The keystroke goes to whatever has keyboard focus, so focus is put on the
-# anchor and confirmed right before injecting. A Ctrl+Shift+N that lands
-# elsewhere is not a no-op: in a terminal it opens a stray one, and on
-# ghostty's "process exited" screen it closes the window -- which is how the
-# workspace-2 terminal vanished on 2026-09-13.
-#
-# One failure retires the path for the rest of the run. Every slot after it
-# would wait out the same timeout for the same reason (the running instance
-# predates the accelerator, the injector cannot reach the window), and six of
-# those is two minutes added to every login.
-OMNIGENT_NEW_WINDOW_STATE=""   # "" | unsupported | failed
-open_omnigent_window() {
-  local label="$1" anchor injector focused
-  case "$OMNIGENT_NEW_WINDOW_STATE" in
-    unsupported)
-      warn "[$label] skipped: this install cannot open additional Omnigent windows (see above)"; return 1 ;;
-    failed)
-      warn "[$label] skipped: an earlier New Window keystroke opened nothing this run"; return 1 ;;
-  esac
-  if ! omnigent_new_window_supported; then
-    OMNIGENT_NEW_WINDOW_STATE=unsupported
-    warn "[$label] Omnigent $OMNIGENT_INSTALLED_VERSION has no New Window accelerator (needs >= $OMNIGENT_NEW_WINDOW_MIN_VERSION);" \
-         "bump omnigent_config/desktop-app.env and run omnigent-desktop-app-ensure --upgrade"
-    return 1
-  fi
-  anchor=$(echo "$SNAPSHOT" | jq -r "[.[] | select($OMNIGENT_MATCH_JQ)] | sort_by(.id) | first | .id // empty")
-  [[ -n "$anchor" ]] || { warn "[$label] no Omnigent window to focus"; return 1; }
-  injector=$(new_window_injector "$SNAPSHOT" "$anchor")
-  if ! command -v "$injector" >/dev/null 2>&1; then
-    OMNIGENT_NEW_WINDOW_STATE=unsupported
-    warn "[$label] $injector is not installed; cannot open an additional Omnigent window (sudo apt install $injector)"
-    return 1
-  fi
-  if [[ "$DRY_RUN" == true ]]; then
-    echo "  DRY-RUN $injector New Window at Omnigent window $anchor"
-    return 0
-  fi
-  sway_cmd "[con_id=$anchor] focus" || {
-    warn "[$label] could not focus Omnigent window $anchor; not sending the accelerator"; return 1; }
-  sleep 0.4
-  focused=$(focused_window_id)
-  [[ "$focused" == "$anchor" ]] || {
-    warn "[$label] focus is on ${focused:-nothing}, not Omnigent window $anchor; not sending the accelerator"; return 1; }
-  case "$injector" in
-    xdotool) xdotool "${OMNIGENT_NEW_WINDOW_XDOTOOL_ARGS[@]}" 2>/dev/null ;;
-    wtype)   wtype "${OMNIGENT_NEW_WINDOW_WTYPE_ARGS[@]}" 2>/dev/null ;;
-  esac || { warn "[$label] $injector failed"; return 1; }
-}
-
-# Chrome and Omnigent slots: reuse whatever already holds the mark, else adopt
-# an unclaimed window, else create one.
+# Chrome slots: reuse whatever already holds the mark, else adopt an unclaimed
+# window, else create one.
 reconcile_marked() {
   local ws="$1" type="$2" match="$3" invalid="$4"
   local mark="sw:${ws}:${type}" id
@@ -578,23 +478,14 @@ reconcile_marked() {
     echo "[$type:$ws] adopting unclaimed window $id"
   else
     echo "[$type:$ws] creating..."
-    local before via_keystroke=false
+    local before
     before=$(window_ids_matching "$SNAPSHOT" "$match" "$invalid")
     case "$type" in
       chrome)
         launch app.slice "${CHROME_CMD[@]}" || { warn "[$type:$ws] launch failed"; return 1; } ;;
-      omnigent)
-        if ! omnigent_has_window; then
-          launch_desktop_entry "$OMNIGENT_DESKTOP_ENTRY" || return 1
-        else
-          via_keystroke=true
-          open_omnigent_window "$type:$ws" || return 1
-        fi
-        ;;
     esac
     [[ "$DRY_RUN" == true ]] && return 0
     id=$(wait_for_new_window "$match" "$before" "$invalid" 25) || {
-      [[ "$via_keystroke" == true ]] && OMNIGENT_NEW_WINDOW_STATE=failed
       warn "[$type:$ws] new window never appeared"; return 1; }
   fi
 
@@ -818,9 +709,6 @@ reconcile_entry() {
     chrome)
       reconcile_marked "$ws" chrome "$(chrome_slot_match)" "$CHROME_INVALID_TITLE_RE" || true
       ;;
-    omnigent)
-      reconcile_marked "$ws" omnigent "$OMNIGENT_MATCH_JQ" "$OMNIGENT_INVALID_TITLE_RE" || true
-      ;;
     t3)
       IFS=$'\t' read -r slot workdir <<< "$(awk -F'\t' -v ws="$ws" '$1 == ws { print $2 "\t" $3; exit }' <<< "$T3_ROWS")"
       reconcile_t3 "$ws" "$slot" "$workdir" || true
@@ -828,15 +716,8 @@ reconcile_entry() {
   esac
 }
 
-# Omnigent slots go last, whatever the table order. Their extra windows come
-# from a keystroke sent to the focused window, and a window still mapping
-# from an earlier slot can take focus between the check and the keystroke.
-# Once everything else is up there is nothing left to race.
 for entry in "${WORKSPACES[@]}"; do
-  if [[ "$entry" != *"|omnigent" ]]; then reconcile_entry "$entry"; fi
-done
-for entry in "${WORKSPACES[@]}"; do
-  if [[ "$entry" == *"|omnigent" ]]; then reconcile_entry "$entry"; fi
+  reconcile_entry "$entry"
 done
 
 # Once the T3 Code windows are up, sync their client settings (appearance and
@@ -849,21 +730,6 @@ if [[ -n "$T3_ROWS" ]]; then
     || warn "T3 Code's client settings were not synced (above); rerun ~/bin/t3-client-settings"
 fi
 
-# ── Orchest ──────────────────────────────────────────────────────────
-# After the application windows: a launch's Overview window must not race the
-# focus-sensitive Omnigent New Window accelerator. Before the dashboard: the
-# Overview pane is claimed here and the dashboard pass finds it by mark. A
-# failure here is a warning, as on the Mac.
-if [[ "$ORCHEST_ENABLED" == true ]]; then
-  orchest_args=("--$ORCHEST_MODE")
-  [[ "$DRY_RUN" == false ]] || orchest_args+=(--dry-run)
-  [[ "$SKIP_DASHBOARD" == true ]] || orchest_args+=(--overview-workspace "$DASHBOARD_WS")
-  ORCHEST_DIR="$ORCHEST_DIR" ORCHEST_PORT="$ORCHEST_PORT" \
-    "$SCRIPT_DIR/orchest-open-workspaces" "${orchest_args[@]}" \
-    || warn "Orchest launch or Overview placement finished with warnings"
-  [[ "$DRY_RUN" == true ]] || refresh
-fi
-
 # ── Dashboard ────────────────────────────────────────────────────────
 
 # Same contract as reconcile_marked: the pane's own mark wins, then a window
@@ -871,8 +737,11 @@ fi
 # identity alone would let a pane take a window a standard workspace already
 # owns -- the same app can legitimately fill both kinds of slot.
 reconcile_dashboard_pane() {
-  local app_id="$1" cmd="$2"
-  local mark="sw:${DASHBOARD_WS}:${app_id}" id deadline
+  local identities="$1" cmd="$2"
+  local app_id mark id deadline rc=0 tried
+  app_id=$(pane_name "$identities")
+  mark="sw:${DASHBOARD_WS}:${app_id}"
+  local fix="fix its row in DASHBOARD_PANES (bin-linux/startup-windows) or override DASHBOARD_PANES in $LAYOUT_OVERRIDE; laying out the dashboard without it"
 
   id=$(id_with_mark "$SNAPSHOT" "$mark")
   if [[ -n "$id" ]]; then
@@ -881,34 +750,39 @@ reconcile_dashboard_pane() {
     return 0
   fi
 
-  id=$(unclaimed_id_with_app_identity "$SNAPSHOT" "$app_id")
+  id=$(unclaimed_id_with_app_identity "$SNAPSHOT" "$identities")
   if [[ -n "$id" ]]; then
     echo "[dash:$app_id] adopting unclaimed window $id"
-  elif [[ "$cmd" == "$ORCHEST_OVERVIEW_LAUNCH" ]]; then
-    # Placed and marked by orchest-open-workspaces above, never launched here.
-    # Without Orchest the row is simply inert; with it, a missing Overview
-    # means it was closed (Orchest does not reopen it on Linux) or the pass
-    # above failed, and the next launch of Orchest brings it back.
-    [[ "$ORCHEST_ENABLED" == true ]] || { echo "[dash:$app_id] Orchest is not enabled; skipping"; return 0; }
-    warn "[dash:$app_id] Orchest did not provide an Overview window"
-    return 1
   else
     echo "[dash:$app_id] creating..."
     if [[ "$cmd" == __desktop_entry__* ]]; then
-      launch_desktop_entry "${cmd#__desktop_entry__ }" || return 1
-    else
+      tried="the first installed of ${cmd#__desktop_entry__ }"
       # shellcheck disable=SC2086
-      launch app.slice $cmd || { warn "[dash:$app_id] launch failed"; return 1; }
+      launch_desktop_entry "dash:$app_id" ${cmd#__desktop_entry__ } || rc=$?
+      if [[ "$rc" -eq 2 ]]; then
+        warn "[dash:$app_id] not launched: none of the desktop entries ${cmd#__desktop_entry__ } is installed" \
+             "(searched $(desktop_entry_dirs | sed 's|$|/applications|' | paste -sd' ' -)); $fix"
+        return 1
+      fi
+      [[ "$rc" -eq 0 ]] || { warn "[dash:$app_id] launch of $tried failed; $fix"; return 1; }
+    else
+      tried="$cmd"
+      # shellcheck disable=SC2086
+      launch app.slice $cmd || { warn "[dash:$app_id] launch of $cmd failed; $fix"; return 1; }
     fi
     [[ "$DRY_RUN" == true ]] && return 0
     deadline=$(( $(date +%s) + 25 ))
     while [[ $(date +%s) -lt "$deadline" ]]; do
       sleep 0.5
       refresh
-      id=$(unclaimed_id_with_app_identity "$SNAPSHOT" "$app_id")
+      id=$(unclaimed_id_with_app_identity "$SNAPSHOT" "$identities")
       [[ -n "$id" ]] && break
     done
-    [[ -n "$id" ]] || { warn "[dash:$app_id] window never appeared"; return 1; }
+    [[ -n "$id" ]] || {
+      warn "[dash:$app_id] launched $tried, but no window with app_id or class ${identities//,/ or } appeared within 25s" \
+           "(if it opened under another identity, add that one to the row); $fix"
+      return 1
+    }
   fi
 
   place "$id" "$DASHBOARD_WS" "dash:$app_id"
@@ -933,10 +807,7 @@ fi
 # ── Sweep ────────────────────────────────────────────────────────────
 # Anything on a managed workspace that is not a slot the table declares today
 # goes to the overflow workspace, and its stale claims are removed so a later
-# slot can adopt it as an ordinary unclaimed window. Omnigent's update overlay
-# is parked in the scratchpad by a for_window rule in sway_config, so it is
-# not seen here at all. Orchest workspace windows are strays too: only the
-# Overview, claimed on the dashboard, is kept.
+# slot can adopt it as an ordinary unclaimed window.
 
 if [[ "$DRY_RUN" != true ]]; then
   refresh
@@ -967,12 +838,12 @@ if [[ "$DRY_RUN" != true ]]; then
   dashboard_order=""; dashboard_widths=""
   for pane in "${DASHBOARD_PANES[@]}"; do
     IFS='|' read -r app_id _ pct <<< "$pane"
+    app_id=$(pane_name "$app_id")
     dashboard_order="${dashboard_order}${dashboard_order:+ }${app_id}"
     [[ -z "$pct" ]] || dashboard_widths="${dashboard_widths}${dashboard_widths:+ }${app_id}:${pct}"
   done
   DASHBOARD_LAYOUT="$DASHBOARD_LAYOUT" DASHBOARD_ORDER="$dashboard_order" DASHBOARD_WIDTHS="$dashboard_widths" \
     TERM_APP_ID_PREFIX="$TERM_APP_ID_PREFIX" STACK_LAYOUT="$STACK_LAYOUT" \
-    SIDEBAR_PERCENT="$SIDEBAR_PERCENT" SIDEBAR_MIN_WIDTH="$SIDEBAR_MIN_WIDTH" \
     "$SCRIPT_DIR/arrange-workspaces" --dashboard-ws "$DASHBOARD_WS" --sweep-ws "$SWEEP_WORKSPACE" \
     "${arrange_targets[@]}" \
     || warn "arrange-workspaces did not converge"

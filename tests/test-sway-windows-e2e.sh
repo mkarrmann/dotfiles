@@ -15,7 +15,7 @@
 #     real runtime dir is used: the IPC socket is still named by pid, the
 #     display number allocated fresh, and the lock keyed by socket.
 #   - Every "app" is a ghostty stub launched by absolute path; the real
-#     Chrome/Omnigent/Obsidian desktop entries are shadowed by XDG_DATA_DIRS.
+#     Chrome/Obsidian/Todoist desktop entries are shadowed by XDG_DATA_DIRS.
 #   - Cleanup kills only PIDs read out of the test compositor's own tree.
 #
 # Skips (exit 0) when the compositor or a stub dependency is unavailable.
@@ -70,7 +70,6 @@ ws_shape() {
     | def f: if .pid then .app_id else "\(.layout|sub("split";""))[" + ([.nodes[]|f]|join(" ")) + "]" end;
       "\(.layout|sub("split";""))[" + ([.nodes[]?|f]|join(" ")) + "]"'
 }
-ws_sidebar_width() { tree | jq -r --arg ws "$1" '[.nodes[]|.nodes[]?|select(.type=="workspace" and .name==$ws)]|first|.nodes[0].rect.width'; }
 focused_ws() { swaymsg -t get_workspaces | jq -r '.[]|select(.focused)|.name'; }
 ws_layout() { tree | jq -r --arg ws "$1" '[.nodes[]|.nodes[]?|select(.type=="workspace" and .name==$ws)]|first|.layout // "none"'; }
 ws_floating() { tree | jq -r --arg ws "$1" '[.nodes[]|.nodes[]?|select(.type=="workspace" and .name==$ws)]|first // {} | [.floating_nodes[]?|recurse(.nodes[]?)|select(.pid!=null)|.id]|join(",")'; }
@@ -108,7 +107,6 @@ trap cleanup EXIT
 # ── compositor ─────────────────────────────────────────────────────────
 cat > "$TMP/sway.conf" <<'CONF'
 output HEADLESS-1 mode 1920x1080
-for_window [title="^Omnigent Update$"] floating enable, move scratchpad
 CONF
 WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 LIBGL_ALWAYS_SOFTWARE=1 \
   sway -c "$TMP/sway.conf" >"$TMP/sway.log" 2>&1 </dev/null &
@@ -124,8 +122,10 @@ echo "headless sway pid=$SWAY_PID display=$WAYLAND_DISPLAY"
 
 # ── stubs ──────────────────────────────────────────────────────────────
 # Each stub is a ghostty window whose class carries the identity the real app
-# would present. Chrome and Omnigent get a distinct class per launch so the
-# order windows were created in is visible in assertions.
+# would present. Chrome gets a distinct class per launch so the order windows
+# were created in is visible in assertions. The Todoist stub presents the
+# second of its pane's identities and is installed under the second of its
+# pane's desktop entries, so the pane's fallbacks are what find it.
 mkdir -p "$TMP/bin" "$TMP/data/applications"
 stub() { # NAME CLASS_EXPR
   cat > "$TMP/bin/$1" <<EOF
@@ -137,16 +137,12 @@ EOF
 }
 stub chrome-stub    'google-chrome.stub$n'
 stub chrome-fixed   'google-chrome.fixed'
-stub omnigent-stub  'Omnigent.stub$n'
 stub obsidian-stub  'obsidian.stub'
-cat > "$TMP/bin/wtype" <<EOF
-#!/bin/bash
-# Stand-in for the accelerator: the stub has no menu, so emulate Ctrl+Shift+N.
-setsid "$TMP/bin/omnigent-stub" >/dev/null 2>&1 &
-EOF
-chmod +x "$TMP/bin/wtype"
-printf '[Desktop Entry]\nExec=%s %%U\nType=Application\n' "$TMP/bin/omnigent-stub" > "$TMP/data/applications/omnigent-desktop-electron.desktop"
+stub todoist-stub   'com.todoist.stub'
 printf '[Desktop Entry]\nExec=%s %%U\nType=Application\n' "$TMP/bin/obsidian-stub"  > "$TMP/data/applications/obsidian.desktop"
+printf '[Desktop Entry]\nExec=%s %%U\nType=Application\n' "$TMP/bin/todoist-stub"   > "$TMP/data/applications/com.todoist.stub.desktop"
+OBSIDIAN_PANE="obsidian.stub|__desktop_entry__ obsidian.desktop"
+TODOIST_PANE="todoist.stub,com.todoist.stub|__desktop_entry__ todoist_todoist.stub.desktop com.todoist.stub.desktop|30"
 # T3 Code. The Chrome stand-in maps a foot window the way Chrome maps an --app
 # window: app_id chrome-<host>_<path>-Default, titled T3 Code's way when the
 # server answered and with the host (Chrome's error page) when it did not
@@ -234,32 +230,35 @@ layout_main() {
 WORKSPACES=(
   $(printf '%q' "1|term|alpha|$TMP|$HOSTILE_CMD")
   "1|chrome"
-  "1|omnigent"
   "2|term|beta|~|sleep 600"
   "2|chrome"
-  "2|omnigent"
 )
 DASHBOARD_WS=${1:-9}
-DASHBOARD_PANES=("obsidian.stub|__desktop_entry__ obsidian.desktop" "orchest-overview|__orchest__|30")
+DASHBOARD_PANES=("$OBSIDIAN_PANE" "$TODOIST_PANE")
 CHROME_CMD=("$TMP/bin/chrome-stub")
-OMNIGENT_NEW_WINDOW_MIN_VERSION=""
-ORCHEST_ENABLED=false
 EOF
 }
 layout_retired() {   # slot "1|chrome" deleted, terminal slot alpha renamed to gamma
   cat > "$TMP/layout.sh" <<EOF
 WORKSPACES=(
   "1|term|gamma|~|sleep 600"
-  "1|omnigent"
   "2|term|beta|~|sleep 600"
   "2|chrome"
-  "2|omnigent"
 )
 DASHBOARD_WS=9
-DASHBOARD_PANES=("obsidian.stub|__desktop_entry__ obsidian.desktop")
+DASHBOARD_PANES=("$OBSIDIAN_PANE" "$TODOIST_PANE")
 CHROME_CMD=("$TMP/bin/chrome-stub")
-OMNIGENT_NEW_WINDOW_MIN_VERSION=""
-ORCHEST_ENABLED=false
+EOF
+}
+layout_no_todoist() {   # Todoist's row names entries and identities nothing provides
+  cat > "$TMP/layout.sh" <<EOF
+WORKSPACES=(
+  "1|term|alpha|~|sleep 600"
+  "1|chrome"
+)
+DASHBOARD_WS=9
+DASHBOARD_PANES=("$OBSIDIAN_PANE" "todoist.missing,com.todoist.missing|__desktop_entry__ todoist_todoist.missing.desktop com.todoist.missing.desktop|30")
+CHROME_CMD=("$TMP/bin/chrome-stub")
 EOF
 }
 layout_prefix() {    # custom terminal app_id prefix
@@ -268,13 +267,10 @@ TERM_APP_ID_PREFIX="custom.term."
 WORKSPACES=(
   "1|term|alpha|~|sleep 600"
   "1|chrome"
-  "1|omnigent"
 )
 DASHBOARD_WS=9
 DASHBOARD_PANES=()
 CHROME_CMD=("$TMP/bin/chrome-stub")
-OMNIGENT_NEW_WINDOW_MIN_VERSION=""
-ORCHEST_ENABLED=false
 EOF
 }
 layout_steal() {
@@ -286,7 +282,6 @@ WORKSPACES=(
 DASHBOARD_WS=9
 DASHBOARD_PANES=("google-chrome.fixed|$TMP/bin/chrome-fixed")
 CHROME_CMD=("$TMP/bin/chrome-fixed")
-ORCHEST_ENABLED=false
 EOF
 }
 
@@ -306,8 +301,9 @@ run_startup() {
 run_arrange() { "$ROOT/bin-linux/arrange-workspaces" "$@" >"$TMP/arrange.log" 2>&1; }
 show_log() { sed 's/^/      | /' "$1" | tail -12; }
 
-WS1_EXPECT='sway-ws.term.alpha[] -> google-chrome.stub1[sw:1:chrome] -> Omnigent.stub1[sw:1:omnigent]'
-WS2_EXPECT='sway-ws.term.beta[] -> google-chrome.stub2[sw:2:chrome] -> Omnigent.stub2[sw:2:omnigent]'
+WS1_EXPECT='sway-ws.term.alpha[] -> google-chrome.stub1[sw:1:chrome]'
+WS2_EXPECT='sway-ws.term.beta[] -> google-chrome.stub2[sw:2:chrome]'
+DASH_EXPECT='obsidian.stub[sw:9:obsidian.stub] -> com.todoist.stub[sw:9:todoist.stub]'
 
 # ── 0. dry run ─────────────────────────────────────────────────────────
 echo "== --dry-run =="
@@ -323,23 +319,18 @@ run_startup; rc=$?
 check "exits 0 with no warnings" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/run.log"
 check "workspace 1 order and claims" "$WS1_EXPECT" "$(ws_order 1)"
 check "workspace 2 order and claims" "$WS2_EXPECT" "$(ws_order 2)"
-check "workspace 1 is one stack of 3" "3" "$(ws_stacked 1)"
-check "workspace 2 is one stack of 3" "3" "$(ws_stacked 2)"
-check "dashboard holds the pane, claimed" "obsidian.stub[sw:9:obsidian.stub]" "$(ws_order 9)"
+check "workspace 1 is one stack of 2" "2" "$(ws_stacked 1)"
+check "workspace 2 is one stack of 2" "2" "$(ws_stacked 2)"
+check "dashboard holds both panes, claimed, in table order" "$DASH_EXPECT" "$(ws_order 9)"
 check "dashboard is laid out side by side, not stacked" "0" "$(ws_stacked 9)"
-grep -q '^\[dash:orchest-overview\] Orchest is not enabled; skipping' "$TMP/run.log" \
-  && pass "the Overview pane row is inert without Orchest" || fail "the Overview pane was not skipped cleanly"
-grep -q 'WARNING.*orchest-overview' "$TMP/run.log" && fail "the inert Overview row produced a warning" || pass "and produced no warning"
+grep -q '^\[dash:todoist.stub\] launching desktop entry com.todoist.stub.desktop' "$TMP/run.log" \
+  && pass "a pane falls back to its next desktop entry" || fail "the Todoist pane did not launch its second entry"
 grep -q 'NOTE: one output active; the dashboard is workspace 9' "$TMP/run.log" \
   && pass "single-output fallback is reported" || fail "no single-output NOTE in the run log"
 for _ in $(seq 1 40); do [[ -s "$TMP/alpha.ran" ]] && break; sleep 0.25; done
 [[ -s "$TMP/alpha.ran" ]] && pass "terminal command ran intact through every launch layer" \
                           || fail "terminal command never ran (truncated or re-quoted on the way to zsh?)"
 check "launched terminal did not inherit the startup lock marker" "unset" "$(cat "$TMP/alpha.ran" 2>/dev/null)"
-grep -q '^\[omnigent:2\] creating' "$TMP/run.log" && \
-  [[ "$(grep -n -E '^\[(term:beta|chrome:2|omnigent:2)\]' "$TMP/run.log" | tail -1)" == *"[omnigent:2]"* ]] \
-  && pass "Omnigent slots are reconciled after every other slot" \
-  || fail "Omnigent slots were not reconciled last: $(grep -n -E '^\[(term|chrome|omnigent):' "$TMP/run.log" | tr '\n' ' ')"
 
 # ── 2. idempotent ──────────────────────────────────────────────────────
 echo "== idempotent re-run =="
@@ -374,10 +365,10 @@ check "setup: the window is floating" "$cid" "$(ws_floating 1)"
 run_arrange --dashboard-ws 9 1 2 9; rc=$?
 check "arranger exits 0" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/arrange.log"
 grep -q '^\[1\] rebuilding' "$TMP/arrange.log" && pass "workspace 1 was rebuilt" || fail "workspace 1 was not rebuilt"
-grep -q '^\[2\] stack of 3' "$TMP/arrange.log" && pass "workspace 2 was left alone" || fail "workspace 2 was rebuilt for nothing"
+grep -q '^\[2\] stack of 2' "$TMP/arrange.log" && pass "workspace 2 was left alone" || fail "workspace 2 was rebuilt for nothing"
 check "the window is tiled again" "" "$(ws_floating 1)"
 check "and back in the stack, in order" "$WS1_EXPECT" "$(ws_order 1)"
-check "stack is whole again" "3" "$(ws_stacked 1)"
+check "stack is whole again" "2" "$(ws_stacked 1)"
 
 # ── 6. --no-dashboard ──────────────────────────────────────────────────
 echo "== --no-dashboard =="
@@ -398,8 +389,8 @@ check "exits 0" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/run.log"
 check "the deleted chrome slot's window is swept to Z" "Z" "$(ws_of_id "$old_chrome")"
 check "and its stale claim is removed" "" "$(tree | jq -r --argjson i "$old_chrome" '[recurse(.nodes[]?,.floating_nodes[]?)|select(.id==$i)]|first|.marks|join(",")')"
 check "the renamed terminal slot's old window is swept to Z" "Z" "$(ws_of_id "$old_term")"
-check "workspace 1 holds the new terminal and its remaining slot, in order" \
-  "sway-ws.term.gamma[] -> Omnigent.stub1[sw:1:omnigent]" "$(ws_order 1)"
+check "workspace 1 holds only the new terminal" \
+  "sway-ws.term.gamma[]" "$(ws_order 1)"
 check "workspace 2 untouched" "$WS2_EXPECT" "$(ws_order 2)"
 
 # ── 6c. a custom terminal prefix reaches the arranger ──────────────────
@@ -408,8 +399,8 @@ reset_windows; layout_prefix
 run_startup; rc=$?
 check "exits 0" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/run.log"
 check "custom-prefix terminal is placed and ordered first" \
-  "custom.term.alpha[] -> google-chrome.stub1[sw:1:chrome] -> Omnigent.stub1[sw:1:omnigent]" "$(ws_order 1)"
-check "and is part of the stack" "3" "$(ws_stacked 1)"
+  "custom.term.alpha[] -> google-chrome.stub1[sw:1:chrome]" "$(ws_order 1)"
+check "and is part of the stack" "2" "$(ws_stacked 1)"
 
 # ── 7. dashboard must not steal a claimed window ───────────────────────
 echo "== dashboard pane vs a claimed window of the same app =="
@@ -426,62 +417,39 @@ echo "== DASHBOARD_WS override =="
 reset_windows; layout_main 8
 run_startup; rc=$?
 check "exits 0" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/run.log"
-check "pane lands on workspace 8" "obsidian.stub[sw:8:obsidian.stub]" "$(ws_order 8)"
+check "panes land on workspace 8" "obsidian.stub[sw:8:obsidian.stub] -> com.todoist.stub[sw:8:todoist.stub]" "$(ws_order 8)"
 check "workspace 8 is not stacked like a standard workspace" "0" "$(ws_stacked 8)"
-check "standard workspaces unaffected" "3" "$(ws_stacked 1)"
+check "standard workspaces unaffected" "2" "$(ws_stacked 1)"
 
-# ── 9. Orchest windows, late windows, keyboard moves ───────────────────
-# The stub is a foot window titled the way Orchest titles its workspace
-# windows. startup-windows no longer opens sidebars, so it sweeps one, stale
-# sidebar mark and all; the arranger's sidebar branch is dormant but still
-# exercised below by arranging directly.
-echo "== Orchest workspace windows are swept =="
+# ── 8b. a pane that cannot be launched does not block the rest ─────────
+echo "== a dashboard pane with nothing installed =="
+reset_windows; layout_no_todoist
+run_startup; rc=$?
+check "the run reports its warning in the exit status" "1" "$rc"
+check "with exactly one warning, about the pane" "1" "$(grep -c '^WARNING' "$TMP/run.log")"
+grep -q '^WARNING: \[dash:todoist.missing\] not launched: none of the desktop entries todoist_todoist.missing.desktop com.todoist.missing.desktop is installed.*DASHBOARD_PANES' "$TMP/run.log" \
+  && pass "the warning names the entries tried and where to change them" || { fail "unexpected warning"; show_log "$TMP/run.log"; }
+check "the rest of the dashboard is still built" "obsidian.stub[sw:9:obsidian.stub]" "$(ws_order 9)"
+check "and the standard workspaces too" "$WS1_EXPECT" "$(ws_order 1)"
+grep -q '^\[9\] dashboard of 1 pane' "$TMP/run.log" && pass "the dashboard is laid out with the one pane" \
+  || { fail "the dashboard was not laid out"; show_log "$TMP/run.log"; }
+
+# ── 9. late windows, keyboard moves ────────────────────────────────────
+echo "== a window opened beside the stack joins it (sway-auto-stack) =="
 reset_windows; layout_main
 run_startup; rc=$?
 check "setup: fresh build" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/run.log"
-swaymsg "workspace 1" >/dev/null
-swaymsg "[app_id=Omnigent.stub1] focus" >/dev/null
-foot --app-id=orchest.stub --title='Workspace — Orchest [abcd0001]' sleep 600 >/dev/null 2>&1 &
-for _ in $(seq 1 20); do [[ -n "$(id_by_app orchest.stub)" ]] && break; sleep 0.25; done
-sid=$(id_by_app orchest.stub)
-check "setup: the Orchest stub is on workspace 1" "1" "$(ws_of_id "$sid")"
-swaymsg "[con_id=$sid] mark --add sw:1:orchest" >/dev/null
-swaymsg "workspace 2" >/dev/null
-run_startup; rc=$?
-check "exits 0" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/run.log"
-check "an Orchest workspace window is swept" "Z" "$(ws_of_id "$sid")"
-check "and its stale sidebar mark removed" "" "$(marks_of "$sid")"
-check "workspace 1 is a bare stack" "h[stacked[sway-ws.term.alpha google-chrome.stub1 Omnigent.stub1]]" "$(ws_shape 1)"
-
-echo "== dormant: arrange-workspaces still builds sidebar | stack =="
-swaymsg "[con_id=$sid] move container to workspace 1" >/dev/null
-swaymsg "[con_id=$sid] mark --add sw:1:orchest" >/dev/null
-run_arrange 1; rc=$?
-check "exits 0" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/arrange.log"
-check "workspace 1 is sidebar | stack" "h[orchest.stub stacked[sway-ws.term.alpha google-chrome.stub1 Omnigent.stub1]]" "$(ws_shape 1)"
-check "the sidebar keeps the 300px floor on a 1920px output" "300" "$(ws_sidebar_width 1)"
-
-echo "== a window opened beside the sidebar joins the stack (sway-auto-stack) =="
 SWAY_WINDOWS_LAYOUT="$TMP/layout.sh" "$ROOT/bin-linux/sway-auto-stack" >"$TMP/auto-stack.log" 2>&1 &
 AUTO_PID=$!; sleep 0.5
-swaymsg "workspace 1" >/dev/null; swaymsg "[con_id=$sid] focus" >/dev/null
+# Focus on the stack container itself, not a window in it: sway then inserts a
+# new window beside the stack rather than inside it.
+swaymsg "workspace 1" >/dev/null; swaymsg "[con_id=$(id_by_mark sw:1:chrome)] focus" >/dev/null; swaymsg "focus parent" >/dev/null
 swaymsg exec -- "ghostty --class=late.app -e sleep 600" >/dev/null
 for _ in $(seq 1 20); do [[ -n "$(id_by_app late.app)" ]] && break; sleep 0.25; done
 for _ in $(seq 1 12); do [[ "$(ws_shape 1)" == *"late.app]]" ]] && break; sleep 0.25; done
-check "the late window was moved into the stack" "h[orchest.stub stacked[sway-ws.term.alpha google-chrome.stub1 Omnigent.stub1 late.app]]" "$(ws_shape 1)"
+check "the late window was moved into the stack" "h[stacked[sway-ws.term.alpha google-chrome.stub1 late.app]]" "$(ws_shape 1)"
 kill "$(tree | jq -r '[recurse(.nodes[]?,.floating_nodes[]?)|select(.app_id=="late.app")]|first|.pid')" 2>/dev/null
 for _ in $(seq 1 20); do [[ -z "$(id_by_app late.app)" ]] && break; sleep 0.25; done
-# The orchest slot's T3 Code window has "orchest" in its browser's profile path
-# and URL. sway-auto-stack must stack it like any window, not spare it as an
-# Orchest window.
-swaymsg "[con_id=$sid] focus" >/dev/null
-"$TMP/bin/t3-chrome-stub" --no-first-run "--user-data-dir=$HOME/.t3-workspace-chrome/orchest" \
-  "--app=http://orchest.t3.localhost:9/" >/dev/null 2>&1 &
-for _ in $(seq 1 20); do [[ -n "$(id_by_app chrome-orchest.t3.localhost__-Default)" ]] && break; sleep 0.25; done
-for _ in $(seq 1 12); do [[ "$(ws_shape 1)" == *"chrome-orchest.t3.localhost__-Default]]" ]] && break; sleep 0.25; done
-check "the orchest slot's T3 Code window was moved into the stack" \
-  "h[orchest.stub stacked[sway-ws.term.alpha google-chrome.stub1 Omnigent.stub1 chrome-orchest.t3.localhost__-Default]]" "$(ws_shape 1)"
-close_window "$(id_by_app chrome-orchest.t3.localhost__-Default)"
 swaymsg "workspace 7" >/dev/null
 swaymsg exec -- "ghostty --class=loose.app -e sleep 600" >/dev/null
 for _ in $(seq 1 20); do [[ -n "$(id_by_app loose.app)" ]] && break; sleep 0.25; done
@@ -496,42 +464,34 @@ cid=$(id_by_mark sw:1:chrome); swaymsg "[con_id=$cid] focus" >/dev/null
 SWAY_WINDOWS_LAYOUT="$TMP/layout.sh" "$ROOT/bin-linux/sway-move-to-workspace" 2 >"$TMP/move.log" 2>&1; rc=$?
 check "exits 0" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/move.log"
 check "the window moved to workspace 2" "2" "$(ws_of_id "$cid")"
-check "and joined workspace 2's stack, after its own windows" "h[stacked[sway-ws.term.beta google-chrome.stub2 Omnigent.stub2 google-chrome.stub1]]" "$(ws_shape 2)"
-check "workspace 1 is still sidebar | stack" "h[orchest.stub stacked[sway-ws.term.alpha Omnigent.stub1]]" "$(ws_shape 1)"
+check "and joined workspace 2's stack, after its own windows" "h[stacked[sway-ws.term.beta google-chrome.stub2 google-chrome.stub1]]" "$(ws_shape 2)"
+check "workspace 1 keeps the rest of its stack" "h[stacked[sway-ws.term.alpha]]" "$(ws_shape 1)"
 check "focus stayed on the source workspace" "1" "$(focused_ws)"
 run_startup
-check "the next rebuild brings the claimed window home (and sweeps the sidebar)" "$WS1_EXPECT" "$(ws_order 1)"
-check "and workspace 2 is back to its own three" "3" "$(ws_stacked 2)"
+check "the next rebuild brings the claimed window home" "$WS1_EXPECT" "$(ws_order 1)"
+check "and workspace 2 is back to its own two" "2" "$(ws_stacked 2)"
 swaymsg "workspace 1" >/dev/null; swaymsg "[con_id=$cid] focus" >/dev/null
 SWAY_WINDOWS_LAYOUT="$TMP/layout.sh" "$ROOT/bin-linux/sway-move-to-workspace" Z >"$TMP/move.log" 2>&1
 check "moving to the overflow workspace arranges nothing there" "0" "$(grep -c '^\[Z\]' "$TMP/move.log")"
 check "the moved window is on Z" "Z" "$(ws_of_id "$cid")"
 run_startup
 
-echo "== Overview pane on the dashboard =="
-# The pane is provided by orchest-open-workspaces (a mark), never launched
-# by the dashboard pass; here a foot window stands in for the Overview.
+echo "== Todoist pane on the dashboard =="
 run_startup
-swaymsg "workspace 9" >/dev/null
-foot --app-id=overview.stub --title='Orchest' sleep 600 >/dev/null 2>&1 &
-for _ in $(seq 1 20); do [[ -n "$(id_by_app overview.stub)" ]] && break; sleep 0.25; done
-ovid=$(id_by_app overview.stub)
-swaymsg "[con_id=$ovid] mark --add sw:9:orchest-overview" >/dev/null
-swaymsg "[con_id=$ovid] move container to workspace 3" >/dev/null; sleep 0.3
+tid=$(id_by_mark sw:9:todoist.stub)
+swaymsg "[con_id=$tid] move container to workspace 3" >/dev/null; sleep 0.3
 run_startup; rc=$?
 check "exits 0" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/run.log"
-check "the marked Overview is brought to the dashboard" "9" "$(ws_of_id "$ovid")"
-check "panes follow the table order: Obsidian then Overview" "h[obsidian.stub overview.stub]" "$(ws_shape 9)"
-check "the Overview takes 30% of a 1920px dashboard" "576" "$(tree | jq -r --argjson i "$ovid" '[recurse(.nodes[]?)|select(.id==$i)]|first|.rect.width')"
-swaymsg "[con_id=$ovid] swap container with con_id $(id_by_mark sw:9:obsidian.stub)" >/dev/null
-swaymsg "[con_id=$ovid] resize set width 900 px" >/dev/null; sleep 0.2
+check "the claimed pane is brought back to the dashboard" "9" "$(ws_of_id "$tid")"
+check "panes follow the table order: Obsidian then Todoist" "h[obsidian.stub com.todoist.stub]" "$(ws_shape 9)"
+check "Todoist takes 30% of a 1920px dashboard" "576" "$(tree | jq -r --argjson i "$tid" '[recurse(.nodes[]?)|select(.id==$i)]|first|.rect.width')"
+swaymsg "[con_id=$tid] swap container with con_id $(id_by_mark sw:9:obsidian.stub)" >/dev/null
+swaymsg "[con_id=$tid] resize set width 900 px" >/dev/null; sleep 0.2
 # A standalone arrange is told the table the way startup-windows tells it.
-DASHBOARD_ORDER="obsidian.stub orchest-overview" DASHBOARD_WIDTHS="orchest-overview:30" run_arrange --dashboard-ws 9 9; rc=$?
+DASHBOARD_ORDER="obsidian.stub todoist.stub" DASHBOARD_WIDTHS="todoist.stub:30" run_arrange --dashboard-ws 9 9; rc=$?
 check "arranger exits 0" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/arrange.log"
-check "a standalone arrange restores the order and width" "h[obsidian.stub overview.stub]" "$(ws_shape 9)"
-check "width restored" "576" "$(tree | jq -r --argjson i "$ovid" '[recurse(.nodes[]?)|select(.id==$i)]|first|.rect.width')"
-kill "$(tree | jq -r --argjson i "$ovid" '[recurse(.nodes[]?)|select(.id==$i)]|first|.pid')" 2>/dev/null
-for _ in $(seq 1 20); do [[ -z "$(id_by_app overview.stub)" ]] && break; sleep 0.25; done
+check "a standalone arrange restores the order and width" "h[obsidian.stub com.todoist.stub]" "$(ws_shape 9)"
+check "width restored" "576" "$(tree | jq -r --argjson i "$tid" '[recurse(.nodes[]?)|select(.id==$i)]|first|.rect.width')"
 
 echo "== a workspace whose name has spaces (marks must be quoted) =="
 swaymsg 'workspace "7: code"' >/dev/null
@@ -545,24 +505,20 @@ kill "$(tree | jq -r '[recurse(.nodes[]?,.floating_nodes[]?)|select(.app_id=="na
 
 # ── 10. T3 Code windows ────────────────────────────────────────────────
 # Workspace 1's server answers; workspace 2's is not enabled at first, then
-# enabled with nothing listening. The t3 row precedes the Chrome and Omnigent
-# rows, so the T3 Code window is the oldest of them: the layout must still put
-# it last.
+# enabled with nothing listening. The t3 row precedes the Chrome row, so the
+# T3 Code window is the older of the two: the layout must still put it last.
 layout_t3() {
   cat > "$TMP/layout.sh" <<EOF
 WORKSPACES=(
   "1|term|alpha|$TMP|sleep 600"
   "1|t3"
   "1|chrome"
-  "1|omnigent"
   "2|term|beta|~|sleep 600"
   "2|t3"
 )
 DASHBOARD_WS=9
 DASHBOARD_PANES=()
 CHROME_CMD=("$TMP/bin/chrome-stub")
-OMNIGENT_NEW_WINDOW_MIN_VERSION=""
-ORCHEST_ENABLED=false
 T3_SERVER=stub
 T3_PORT=$((T3_BASE + 1))
 T3_CHROME_CMD=("$TMP/bin/t3-chrome-stub" --no-first-run --no-default-browser-check)
@@ -599,7 +555,7 @@ planned_t3_launch() {
 }
 T3_SCOPE="$TMP/t3-chrome/alpha http://alpha.t3.localhost:$T3_PORT $TMP"
 T3_SCOPE_BETA="$TMP/t3-chrome/beta http://beta.t3.localhost:$T3_PORT $HOME"
-WS1_T3_EXPECT="sway-ws.term.alpha[] -> google-chrome.stub1[sw:1:chrome] -> Omnigent.stub1[sw:1:omnigent] -> ${T3_APP}[sw:1:t3]"
+WS1_T3_EXPECT="sway-ws.term.alpha[] -> google-chrome.stub1[sw:1:chrome] -> ${T3_APP}[sw:1:t3]"
 WS2_T3_EXPECT="sway-ws.term.beta[] -> chrome-beta.t3.localhost__pair-Default[sw:2:t3]"
 
 run_startup --dry-run; rc=$?
@@ -616,7 +572,7 @@ check "scopes nothing" "" "$(cat "$TMP/t3-scope.log")"
 run_startup; rc=$?
 check "a fresh build exits 0 with no warnings" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/run.log"
 check "workspace 1's T3 Code window is claimed and last in its stack" "$WS1_T3_EXPECT" "$(ws_order 1)"
-check "workspace 1 is one stack of 4" "4" "$(ws_stacked 1)"
+check "workspace 1 is one stack of 3" "3" "$(ws_stacked 1)"
 check "workspace 2 gets its own window, on the same server" "$WS2_T3_EXPECT" "$(ws_order 2)"
 t3id=$(id_by_mark sw:1:t3); t3id2=$(id_by_mark sw:2:t3)
 check "its page loaded" "T3 Code (Beta)" "$(title_of "${t3id:-0}")"
@@ -661,7 +617,7 @@ close_window "$(id_by_mark sw:1:chrome)"
 run_startup; rc=$?
 check "exits 0" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/run.log"
 check "the Chrome slot gets a Chrome window of its own" \
-  "sway-ws.term.alpha[] -> google-chrome.stub2[sw:1:chrome] -> Omnigent.stub1[sw:1:omnigent] -> ${T3_APP}[sw:1:t3]" "$(ws_order 1)"
+  "sway-ws.term.alpha[] -> google-chrome.stub2[sw:1:chrome] -> ${T3_APP}[sw:1:t3]" "$(ws_order 1)"
 check "the T3 Code profile's browser window stays where it was" "7" "$(ws_of_id "${linkid:-0}")"
 check "unclaimed" "" "$(marks_of "${linkid:-0}")"
 close_window "${linkid:-0}"
@@ -694,7 +650,7 @@ check "exits 0" "0" "$rc"; [[ "$rc" == 0 ]] || show_log "$TMP/run.log"
 grep -q "^\[t3:1\] holding mark sw:1:t3 (id=$keptid)" "$TMP/run.log" && pass "holds the window" || fail "did not hold window $keptid"
 check "launches no Chrome" "" "$(cat "$TMP/t3-chrome.log")"
 check "and keeps it, claimed, in its place in the stack" \
-  "sway-ws.term.alpha[] -> google-chrome.stub2[sw:1:chrome] -> Omnigent.stub1[sw:1:omnigent] -> chrome-alpha.t3.localhost__-Default[sw:1:t3]" "$(ws_order 1)"
+  "sway-ws.term.alpha[] -> google-chrome.stub2[sw:1:chrome] -> chrome-alpha.t3.localhost__-Default[sw:1:t3]" "$(ws_order 1)"
 close_window "${keptid:-0}"
 
 echo "== a T3 Code window on an error page is replaced =="
@@ -716,7 +672,7 @@ check "a new window opened in its profile on /pair with a fresh token" \
 check "and scoped" "$T3_SCOPE" "$(cat "$TMP/t3-scope.log")"
 check "holds the claim, on T3 Code's page" "T3 Code (Beta)" "$(title_of "$(id_by_mark sw:1:t3)")"
 check "in its place in the stack" \
-  "sway-ws.term.alpha[] -> google-chrome.stub2[sw:1:chrome] -> Omnigent.stub1[sw:1:omnigent] -> ${T3_APP}[sw:1:t3]" "$(ws_order 1)"
+  "sway-ws.term.alpha[] -> google-chrome.stub2[sw:1:chrome] -> ${T3_APP}[sw:1:t3]" "$(ws_order 1)"
 check "workspace 2's window is left alone" "$WS2_T3_EXPECT" "$(ws_order 2)"
 
 echo "== a T3 Code window that cannot be scoped stays =="
@@ -731,7 +687,7 @@ grep -qF "WARNING: [t3:1] could not scope window $(id_by_mark sw:1:t3) to $TMP;"
 check "after one scope attempt" "$T3_SCOPE" "$(cat "$TMP/t3-scope.log")"
 check "the window is still claimed, on T3 Code's page" "T3 Code (Beta)" "$(title_of "$(id_by_mark sw:1:t3)")"
 check "in its place in the stack" \
-  "sway-ws.term.alpha[] -> google-chrome.stub2[sw:1:chrome] -> Omnigent.stub1[sw:1:omnigent] -> ${T3_APP}[sw:1:t3]" "$(ws_order 1)"
+  "sway-ws.term.alpha[] -> google-chrome.stub2[sw:1:chrome] -> ${T3_APP}[sw:1:t3]" "$(ws_order 1)"
 
 echo "== a T3 Code server that never answers =="
 stop_t3_server "$T3_PORT"
@@ -749,7 +705,7 @@ check "scopes nothing" "" "$(cat "$TMP/t3-scope.log")"
 check "workspace 2 holds only its terminal" "sway-ws.term.beta[]" "$(ws_order 2)"
 (( elapsed < 20 )) && pass "the rows share one bounded wait (${elapsed}s run)" || fail "the run took ${elapsed}s"
 check "workspace 1 keeps the rest of its stack" \
-  "sway-ws.term.alpha[] -> google-chrome.stub2[sw:1:chrome] -> Omnigent.stub1[sw:1:omnigent]" "$(ws_order 1)"
+  "sway-ws.term.alpha[] -> google-chrome.stub2[sw:1:chrome]" "$(ws_order 1)"
 
 echo "== a server whose unit is not enabled =="
 : > "$TMP/t3-enabled"

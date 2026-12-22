@@ -15,10 +15,10 @@
 #   com.mitchellh.ghostty, so every managed terminal would collide on one
 #   app_id and the layout would be unbuildable. valid_term_app_id guards it.
 #
-#   Chrome and Omnigent cannot do that. Chrome's second window INHERITS the
-#   first window's --class (verified: two --class values, one class in the
-#   tree), and Electron takes its app_id from the app name. Both are therefore
-#   claimed by MARK, the way the Mac script claims them by window id.
+#   Chrome cannot do that: its second window INHERITS the first window's
+#   --class (verified: two --class values, one class in the tree). Chrome slots
+#   are therefore claimed by MARK, the way the Mac script claims them by window
+#   id, and so are dashboard panes.
 #
 #   T3 Code windows are Chrome --app windows, one Chrome profile per t3 row,
 #   and nothing sway shows tells them apart: --class has no effect on a Wayland
@@ -76,36 +76,12 @@ sway_quote() {
 # terminal out of the layout.
 TERM_APP_ID_PREFIX="${TERM_APP_ID_PREFIX:-sway-ws.term.}"
 
-# Standard-workspace layout: the Orchest sidebar on the left, everything else
-# in one stack (sway's vertical accordion) on the right. The stack's layout is
-# a single constant so it can be flipped to `tabbed` after living with it.
-# `resize set width` is in pixels, so the split is a percentage of the
-# workspace's own output with a floor: Orchest's windows do not shrink below
-# ~300px, and a narrow output would otherwise overlap the sidebar.
-STACK_LAYOUT="${STACK_LAYOUT:-stacking}"
-SIDEBAR_PERCENT="${SIDEBAR_PERCENT:-12}"
-SIDEBAR_MIN_WIDTH="${SIDEBAR_MIN_WIDTH:-300}"
-
-# NOTE: dormant. startup-windows no longer opens Orchest sidebars (the sweep
-# sends any to the overflow workspace), so arrange-workspaces only ever finds
-# no sidebar and builds the bare stack. The sidebar support is kept for now.
-# The sidebar is claimed by the mark sw:<ws>:orchest like any other slot. Its
-# window title is the fallback identity: Orchest names every workspace window
-# "... Orchest [<8-char id>]" (packages/ui/src/TimerWidget.tsx), which is also
-# how the Mac scripts recognise it. The stack container carries sw:<ws>:stack,
+# Standard-workspace layout: every window in one stack (sway's vertical
+# accordion). The stack's layout is a single constant so it can be flipped to
+# `tabbed` after living with it. The stack container carries sw:<ws>:stack,
 # set by arrange-workspaces, so a later window can be sent straight into it.
-ORCHEST_SIDEBAR_TITLE_RE='Orchest \['
-sidebar_mark() { echo "sw:$1:orchest"; }
+STACK_LAYOUT="${STACK_LAYOUT:-stacking}"
 stack_mark() { echo "sw:$1:stack"; }
-
-# Orchest's Overview window is the dashboard pane of this name: its mark is
-# the dashboard claim sw:<ws>:orchest-overview, and its DASHBOARD_PANES row
-# carries the launch sentinel below, because orchest-open-workspaces is what
-# places it (it is the one Orchest window without a workspace id in its
-# title, and Orchest opens it itself at launch).
-ORCHEST_OVERVIEW_PANE="orchest-overview"
-ORCHEST_OVERVIEW_LAUNCH="__orchest__"
-overview_mark() { echo "sw:$1:${ORCHEST_OVERVIEW_PANE}"; }
 
 # swaymsg can block indefinitely if the compositor is wedged. Bound every call
 # so one bad request cannot freeze the whole login sequence, mirroring the
@@ -180,24 +156,9 @@ snapshot_windows() {
 # A Wayland --app window matches neither: its app_id is Chrome's per-app id
 # (see CHROME_APP_WINDOW_JQ).
 CHROME_MATCH_JQ='((.app_id // "") | test("^(google-chrome|Google-chrome)"; "i")) or ((.class // "") | test("^google-chrome"; "i"))'
-# Matched case-insensitively and on both fields: the desktop entry says
-# StartupWMClass=Omnigent, but the launcher override currently forces
-# --ozone-platform=x11 (see omnigent_config/omnigent-desktop-electron.desktop),
-# under which sway reports a null app_id and window_properties.class /
-# .instance "omnigent". Run as a native Wayland client (once that flag is
-# dropped) the identity moves to app_id "omnigent". Both verified against
-# live windows.
-OMNIGENT_MATCH_JQ='((.app_id // "") | test("^omnigent"; "i")) or ((.class // "") | test("^omnigent"; "i"))'
 
 # Chrome's profile picker is a Chrome window but cannot satisfy a slot.
 CHROME_INVALID_TITLE_RE='^Who.s using Chrome\?$'
-# Omnigent's 344x1 transparent update overlay (desktop 0.10.0,
-# web/electron/src/update_overlay.js) is a real window one id after its parent.
-# It can never fill a slot and must never join a layout. Neither can the
-# 340x64 "Opening Omnigent" loader that desktop 0.18.1 shows over a window
-# whose page takes more than 300 ms to load (src/connection_loading.js) and
-# closes once it has.
-OMNIGENT_INVALID_TITLE_RE='^(Omnigent Update|Opening Omnigent)$'
 
 # A Chrome --app window on a *.localhost host (every T3 Code window is on
 # <slot>.t3.localhost), as opposed to the other windows its browser process
@@ -302,9 +263,9 @@ move_to_workspace() {
 
 # wait_for_new_window MATCH_JQ BEFORE_IDS [INVALID_TITLE_RE] [TIMEOUT_S] -> new id
 #
-# Only needed for Chrome and Omnigent, whose windows carry no identity we can
-# set at launch. INVALID_TITLE_RE keeps a helper window created alongside the
-# real one (Omnigent's update overlay) from being mistaken for it.
+# Only needed for Chrome, whose windows carry no identity we can set at
+# launch. INVALID_TITLE_RE keeps a window that cannot fill a slot (Chrome's
+# profile picker) from being mistaken for the new one.
 wait_for_new_window() {
   local match="$1" before_ids="$2" invalid="${3:-}" timeout="${4:-20}"
   local deadline snapshot current new
@@ -321,8 +282,8 @@ wait_for_new_window() {
     # when the first file is EMPTY -- which is exactly the case on a fresh
     # session, where no window of this app exists yet -- NR==FNR is still true
     # for the second file, so every window is recorded as already-seen and no
-    # window is ever reported as new. That silently broke every Chrome and
-    # Omnigent slot on first login. Passing the before-set as a variable has
+    # window is ever reported as new. That silently broke every Chrome slot on
+    # first login. Passing the before-set as a variable has
     # no such edge case. comm is unsuitable too: it demands lexicographic
     # input, and window ids must be compared numerically (100 sorts before 99).
     new=$(awk -v before="$before_ids" '
@@ -337,29 +298,34 @@ wait_for_new_window() {
   return 1
 }
 
-# desktop_entry_exec BASENAME -> the Exec line of the winning .desktop entry,
-# stripped of field codes. Search order is XDG_DATA_HOME then XDG_DATA_DIRS,
-# which is the same precedence the desktop environment applies.
-#
-# Omnigent MUST be launched through its desktop entry rather than
-# /opt/Omnigent/omnigent-desktop-electron directly: the entry in
-# ~/.local/share/applications adds the flags without which the GUI dies with
-# SIGTRAP under sway, on first launch and again on the first parent resize
-# (see omnigent_config/omnigent-desktop-electron.desktop for the full
-# diagnosis). Reading the Exec line here means this inherits those flags, and
-# any future change to them, instead of duplicating the workaround.
-desktop_entry_exec() {
-  local base="$1" dir f
+# desktop_entry_dirs -> the data directories whose applications/ hold desktop
+# entries, one per line, in precedence order: XDG_DATA_HOME, XDG_DATA_DIRS,
+# then the snap and Flatpak export directories. Those last are normally in
+# XDG_DATA_DIRS already, but only when the session was started through the
+# profile scripts that add them, which a sway started some other way skips.
+desktop_entry_dirs() {
+  local dir
   local -a dirs=()
   IFS=':' read -r -a dirs <<< "${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  dirs+=(/var/lib/snapd/desktop "${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share" /var/lib/flatpak/exports/share)
   for dir in "${dirs[@]}"; do
-    [[ -n "$dir" ]] || continue
+    [[ -n "$dir" ]] && printf '%s\n' "$dir"
+  done | awk '!seen[$0]++'
+}
+
+# desktop_entry_exec BASENAME -> the Exec line of the winning .desktop entry,
+# stripped of field codes, searched in desktop_entry_dirs order -- the same
+# precedence the desktop environment applies. Launching through the entry
+# rather than a binary inherits whatever flags a user override adds.
+desktop_entry_exec() {
+  local base="$1" dir f
+  while IFS= read -r dir; do
     f="$dir/applications/$base"
     if [[ -r "$f" ]]; then
       grep -m1 '^Exec=' "$f" | sed -e 's/^Exec=//' -e 's/ *%[UufFdDnNickvm]//g'
       return 0
     fi
-  done
+  done < <(desktop_entry_dirs)
   return 1
 }
 
@@ -413,18 +379,6 @@ stray_window_ids() {
           | .id'
 }
 
-# sidebar_id_of SNAPSHOT WS -> the window that is (or should become) WS's
-# Orchest sidebar: the holder of sw:WS:orchest, else the lowest-id window on WS
-# whose title names an Orchest workspace.
-sidebar_id_of() {
-  local snapshot="$1" ws="$2"
-  echo "$snapshot" | jq -r --arg ws "$ws" --arg m "$(sidebar_mark "$ws")" \
-      --arg re "$ORCHEST_SIDEBAR_TITLE_RE" '
-    ([.[] | select(.ws == $ws and (.marks | index($m)))] | first)
-    // ([.[] | select(.ws == $ws and ((.title // "") | test($re)))] | sort_by(.id) | first)
-    | .id // empty'
-}
-
 # sw_marks_of SNAPSHOT ID -> the sw: marks a window holds, one per line.
 sw_marks_of() {
   local snapshot="$1" id="$2"
@@ -432,28 +386,31 @@ sw_marks_of() {
     '.[] | select(.id == $i) | .marks[] | select(startswith("sw:"))'
 }
 
-# id_with_app_identity SNAPSHOT NAME -> window id whose app_id OR X11 class
-# matches NAME, case-insensitively.
+# id_with_app_identity SNAPSHOT NAMES -> window id whose app_id OR X11 class
+# equals one of the comma-separated NAMES, case-insensitively.
 #
 # Which of the two fields carries the identity depends on whether the app is a
 # native Wayland client or goes through XWayland, and the case depends on the
-# toolkit -- Chrome reports class "Google-chrome", Electron reports app_id
-# "omnigent" even though its desktop entry declares StartupWMClass=Omnigent.
-# Dashboard panes are matched this way so a pane keeps working if its app
-# switches backends.
+# toolkit -- Chrome reports class "Google-chrome", an Electron app often a
+# lower-case app_id where its desktop entry declares a capitalised
+# StartupWMClass. Dashboard panes are matched this way so a pane keeps working
+# if its app switches backends, and take several names when which one an app
+# reports is not known for sure.
+#
+# Exact comparison rather than a regex: pane names come from a config table
+# and can contain regex metacharacters (a dotted app_id already does), which a
+# pattern match would silently misinterpret.
+APP_IDENTITY_JQ='
+  ($n | ascii_downcase | split(",") | map(select(. != ""))) as $want
+  | def named: ((.app_id // "") | ascii_downcase) as $a | ((.class // "") | ascii_downcase) as $c
+               | any($want[]; . == $a or . == $c);'
 id_with_app_identity() {
   local snapshot="$1" name="$2"
-  # Exact, case-insensitive comparison rather than a regex: pane names come
-  # from a config table and can contain regex metacharacters (a dotted
-  # app_id already does), which a pattern match would silently misinterpret.
-  echo "$snapshot" | jq -r --arg n "$name" '
-    ($n | ascii_downcase) as $want
-    | [ .[] | select((((.app_id // "") | ascii_downcase) == $want)
-                  or (((.class // "") | ascii_downcase) == $want)) ]
-    | sort_by(.id) | first | .id // empty'
+  echo "$snapshot" | jq -r --arg n "$name" "$APP_IDENTITY_JQ"'
+    [ .[] | select(named) ] | sort_by(.id) | first | .id // empty'
 }
 
-# unclaimed_id_with_app_identity SNAPSHOT NAME -> like id_with_app_identity,
+# unclaimed_id_with_app_identity SNAPSHOT NAMES -> like id_with_app_identity,
 # but skips windows already holding any sw: mark. Dashboard panes use this so
 # a pane whose app also fills standard-workspace slots (a Chrome calendar, a
 # ghostty monitor) adopts a spare window rather than stealing a claimed one.
@@ -462,33 +419,9 @@ id_with_app_identity() {
 # explicitly rather than relied on.
 unclaimed_id_with_app_identity() {
   local snapshot="$1" name="$2"
-  echo "$snapshot" | jq -r --arg n "$name" '
-    ($n | ascii_downcase) as $want
-    | [ .[] | select((((.app_id // "") | ascii_downcase) == $want)
-                  or (((.class // "") | ascii_downcase) == $want))
-            | select([.marks[] | select(startswith("sw:"))] | length == 0) ]
+  echo "$snapshot" | jq -r --arg n "$name" "$APP_IDENTITY_JQ"'
+    [ .[] | select(named) | select([.marks[] | select(startswith("sw:"))] | length == 0) ]
     | sort_by(.id) | first | .id // empty'
-}
-
-# new_window_injector SNAPSHOT ID -> the tool that can deliver a keystroke to
-# window ID: xdotool for an XWayland client (identity in .class, app_id null),
-# wtype for a native Wayland one.
-#
-# Two tools because the backends do not share an input path. wtype drives a
-# virtual keyboard on the Wayland seat, and its keymap does not survive the
-# trip through XWayland: verified 2026-09-13 against Omnigent 0.13.0 under
-# --ozone-platform=x11, Ctrl+Shift+N arrived as a plain "N" typed into the
-# page (atx/wtype#62). XTEST, which is what xdotool uses, opened the window
-# every time. A native Wayland client is the mirror image: XTEST cannot reach
-# it at all.
-new_window_injector() {
-  local snapshot="$1" id="$2"
-  if echo "$snapshot" | jq -e --argjson i "$id" \
-      '[.[] | select(.id == $i)] | first | (.app_id == null and .class != null)' >/dev/null 2>&1; then
-    echo xdotool
-  else
-    echo wtype
-  fi
 }
 
 # focused_window_id -> id of the focused window, or empty.

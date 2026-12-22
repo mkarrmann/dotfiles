@@ -3,18 +3,13 @@ set -euo pipefail
 
 # Lay out the managed sway workspaces.
 #
-#   standard workspace -> [ Orchest sidebar | stack ]   (or just [ stack ])
-#                         root splith; the sidebar is SIDEBAR_PERCENT of the
-#                         output (floor SIDEBAR_MIN_WIDTH px); the stack is one
-#                         STACK_LAYOUT container holding every other window,
-#                         terminal first, then Chrome, then Omnigent, then any
-#                         other claimed slot, then whatever else is there.
+#   standard workspace -> [ stack ]: root splith holding one STACK_LAYOUT
+#                         container with every window, terminal first, then
+#                         Chrome, then any other claimed slot (T3 Code), then
+#                         whatever else is there.
 #   dashboard workspace -> every pane a direct child, DASHBOARD_LAYOUT (splith or
 #                         splitv), in DASHBOARD_ORDER, sized by DASHBOARD_WIDTHS.
 #   sweep workspace     -> left alone.
-#
-# NOTE: startup-windows no longer opens Orchest sidebars, so [ stack ] is the
-# path taken on standard workspaces; the sidebar branch is dormant.
 #
 # The Linux counterpart of bin-macos/arrange-workspaces, and still a fraction
 # of its size, because every step here is a criteria-addressed sway command:
@@ -26,8 +21,7 @@ set -euo pipefail
 # before and after); only a workspace whose shape is wrong is rebuilt. The
 # rebuild is: float every window out of the tiling tree, which reaps whatever
 # stray containers they were in, re-tile them, build the stack around the
-# first member and move the others into it by mark, swap the sidebar to the
-# left, resize. `move container to workspace <its own workspace>` is a no-op
+# first member and move the others into it by mark. `move container to workspace <its own workspace>` is a no-op
 # and `split none` cannot flatten a workspace's only child, so the float trick
 # is the flatten. sway keeps a one-child stack container, so the Mac's
 # borrow-a-scaffold-window hack has no counterpart.
@@ -75,37 +69,30 @@ tree_layout_name() {
 }
 
 # Windows of WS that belong in its stack (or, on the dashboard, its panes),
-# in layout order. Excludes the sidebar (see sidebar_id_of) and Omnigent's
-# update overlay. Unmanaged floating windows -- dialogs, pickers -- are left
+# in layout order. Unmanaged floating windows -- dialogs, pickers -- are left
 # floating; a managed one that was floated is re-tiled.
 #
 # rank 0 terminal  (app_id TERM_APP_ID_PREFIX<slot>)
 # rank 1 chrome    (mark sw:<ws>:chrome)
-# rank 2 omnigent  (mark sw:<ws>:omnigent)
-# rank 3 any other sw:<ws>: claim (dashboard panes, future slots), in
+# rank 2 any other sw:<ws>: claim (T3 Code, dashboard panes), in
 #        DASHBOARD_ORDER order
-# rank 4 anything else that is tiled (a window moved here by hand)
+# rank 3 anything else that is tiled (a window moved here by hand)
 # Remaining ties break by window id so the order is stable between runs.
 # MAX_RANK limits the output to the ranks whose order this script enforces.
 ordered_ids() {
-  local snapshot="$1" ws="$2" max_rank="${3:-4}" sidebar
-  sidebar=$(sidebar_id_of "$snapshot" "$ws")
+  local snapshot="$1" ws="$2" max_rank="${3:-3}"
   echo "$snapshot" | jq -r --arg ws "$ws" --arg prefix "$TERM_APP_ID_PREFIX" \
-      --arg sidebar "${sidebar:-none}" --arg overlay_re "$OMNIGENT_INVALID_TITLE_RE" \
       --arg order "${DASHBOARD_ORDER:-}" --argjson max "$max_rank" '
     ($order | split(" ") | map(select(. != ""))) as $order
     | [ .[]
       | select(.ws == $ws)
-      | select((.id | tostring) != $sidebar)
-      | select((.title // "") | test($overlay_re) | not)
       | . as $w
       | ( if (($w.app_id // "") | startswith($prefix)) then 0
           elif ($w.marks | index("sw:\($ws):chrome")) then 1
-          elif ($w.marks | index("sw:\($ws):omnigent")) then 2
-          elif ($w.marks | any(startswith("sw:\($ws):"))) then 3
-          else 4 end ) as $rank
+          elif ($w.marks | any(startswith("sw:\($ws):"))) then 2
+          else 3 end ) as $rank
       | select($rank <= $max)
-      | select($rank < 4 or (($w.floating // false) | not))
+      | select($rank < 3 or (($w.floating // false) | not))
       | ( [ $w.marks[] | select(startswith("sw:\($ws):")) | ltrimstr("sw:\($ws):")
             | . as $name | ($order | index($name)) // 1e9 ] | min // 1e9 ) as $pos
       | { id: $w.id, rank: $rank, pos: $pos } ]
@@ -178,8 +165,7 @@ float_all() {
 #   - `layout` addressed at a root-level window wraps EVERY child of the
 #     workspace into a new container of that layout.
 # So the first stack member is re-tiled alone, the workspace layout is set
-# through it, and the stack container is created around it either by
-# splitting beside the re-tiled sidebar or, with no sidebar, by that wrap.
+# through it, and the stack container is created around it by that wrap.
 pin_workspace_layout() {
   local ws="$1" only_child="$2" layout="$3"
   case "$layout" in
@@ -189,41 +175,25 @@ pin_workspace_layout() {
   esac
 }
 
-# The sidebar's target width on this workspace's output.
-sidebar_target_px() {
-  local ws_width="$1" px
-  px=$(( ws_width * SIDEBAR_PERCENT / 100 ))
-  (( px < SIDEBAR_MIN_WIDTH )) && px=$SIDEBAR_MIN_WIDTH
-  (( px > ws_width / 2 )) && px=$(( ws_width / 2 ))
-  echo "$px"
-}
-
 # ── standard workspace ───────────────────────────────────────────────
 
-# Standard-workspace shape check. Prints JSON {shape, stack, order, sidebar_width, ws_width}.
+# Standard-workspace shape check. Prints JSON {shape, stack, stack_marked, order}.
 standard_state() {
-  local ws="$1" sidebar="$2" members_json="$3" node
+  local ws="$1" members_json="$2" node
   node=$(ws_node "$ws")
-  jq -c --arg sidebar "${sidebar:-}" --argjson members "$members_json" \
+  jq -c --argjson members "$members_json" \
         --arg layout "$(tree_layout_name "$STACK_LAYOUT")" --arg stack_mark "$(stack_mark "$ws")" '
     def leaf: .pid != null;
     . as $ws
     | ($ws.nodes) as $kids
-    | ( if $sidebar == "" then
-          { ok: (($kids | length) == 1 and ($kids[0] | leaf | not)), stack: $kids[0] }
-        else
-          { ok: (($kids | length) == 2 and ($kids[0].id | tostring) == $sidebar and ($kids[1] | leaf | not)),
-            stack: $kids[1] }
-        end ) as $s
-    | ($s.stack // {}) as $p
-    | { shape: ($s.ok and $ws.layout == "splith" and $p.layout == $layout
+    | (($kids | length) == 1 and ($kids[0] | leaf | not)) as $ok
+    | ($kids[0] // {}) as $p
+    | { shape: ($ok and $ws.layout == "splith" and $p.layout == $layout
                 and all($p.nodes[]?; leaf)
                 and (([$p.nodes[]?.id] | sort) == ($members | sort))),
         stack: ($p.id // null),
         stack_marked: (($p.marks // []) | index($stack_mark) != null),
-        order: [$p.nodes[]?.id],
-        sidebar_width: (if $sidebar == "" then null else $kids[0].rect.width end),
-        ws_width: $ws.rect.width }' <<< "$node"
+        order: [$p.nodes[]?.id] }' <<< "$node"
 }
 
 # Order the stack: ranked members in rank order, unranked ones after them in
@@ -244,29 +214,20 @@ order_matches() {
   [[ "$want" == "$actual" ]]
 }
 
-enforce_sidebar_width() {
-  local ws="$1" sidebar="$2" width="$3" ws_width="$4" target
-  target=$(sidebar_target_px "$ws_width")
-  if (( width < target - 2 || width > target + 2 )); then
-    cmd "$ws" "[con_id=$sidebar] resize set width $target px" || return 1
-  fi
-}
-
 arrange_standard_once() {
-  local ws="$1" sidebar state stack members_json first parent
+  local ws="$1" state stack members_json first
   local -a members ranked
   refresh || { echo "WARNING: [$ws] cannot read the tree" >&2; return 1; }
   [[ -n "$(ws_node "$ws")" ]] || { echo "[$ws] no such workspace; nothing to arrange"; return 0; }
 
-  sidebar=$(sidebar_id_of "$SNAPSHOT" "$ws")
   mapfile -t members < <(ordered_ids "$SNAPSHOT" "$ws")
-  mapfile -t ranked < <(ordered_ids "$SNAPSHOT" "$ws" 3)
+  mapfile -t ranked < <(ordered_ids "$SNAPSHOT" "$ws" 2)
   if [[ ${#members[@]} -eq 0 ]]; then
-    echo "[$ws] ${sidebar:+only the sidebar; }nothing to arrange"
+    echo "[$ws] nothing to arrange"
     return 0
   fi
   members_json=$(ids_json "${members[@]}")
-  state=$(standard_state "$ws" "$sidebar" "$members_json")
+  state=$(standard_state "$ws" "$members_json")
 
   if [[ "$(jq -r .shape <<< "$state")" == true ]]; then
     stack=$(jq -r .stack <<< "$state")
@@ -280,15 +241,11 @@ arrange_standard_once() {
       cmd "$ws" "[con_id=$stack] mark --add $(sway_quote "$(stack_mark "$ws")")" || return 1
     fi
   else
-    echo "[$ws] rebuilding: ${sidebar:+sidebar $sidebar | }stack of ${#members[@]}"
+    echo "[$ws] rebuilding: stack of ${#members[@]}"
     first="${members[0]}"
-    float_all "$ws" ${sidebar:+"$sidebar"} "${members[@]}" || return 1
+    float_all "$ws" "${members[@]}" || return 1
     cmd "$ws" "[con_id=$first] floating disable" || return 1
     pin_workspace_layout "$ws" "$first" splith || return 1
-    if [[ -n "$sidebar" ]]; then
-      cmd "$ws" "[con_id=$sidebar] floating disable" || return 1
-      cmd "$ws" "[con_id=$first] split v" || return 1
-    fi
     cmd "$ws" "[con_id=$first] layout $STACK_LAYOUT" || return 1
     refresh || return 1
     stack=$(parent_of "$first")
@@ -299,14 +256,8 @@ arrange_standard_once() {
       cmd "$ws" "[con_id=$id] floating disable" || return 1
       cmd "$ws" "[con_id=$id] move container to mark $(sway_quote "$(stack_mark "$ws")")" || return 1
     done
-    if [[ -n "$sidebar" ]]; then
-      refresh || return 1
-      if [[ "$(children_of "$(jq -r .id <<< "$(ws_node "$ws")")" | head -1)" != "$sidebar" ]]; then
-        cmd "$ws" "[con_id=$sidebar] swap container with con_id $stack" || return 1
-      fi
-    fi
     refresh || return 1
-    state=$(standard_state "$ws" "$sidebar" "$members_json")
+    state=$(standard_state "$ws" "$members_json")
     if [[ "$(jq -r .shape <<< "$state")" == true ]] \
         && ! order_matches "$(jq -c .order <<< "$state")" "${ranked[@]}"; then
       local -a want
@@ -315,25 +266,13 @@ arrange_standard_once() {
     fi
   fi
 
-  if [[ -n "$sidebar" ]]; then
-    refresh || return 1
-    state=$(standard_state "$ws" "$sidebar" "$members_json")
-    enforce_sidebar_width "$ws" "$sidebar" "$(jq -r .sidebar_width <<< "$state")" \
-      "$(jq -r .ws_width <<< "$state")" || return 1
-  fi
-
   # Success means the tree has the shape asked for, not that every command
   # returned 0.
   refresh || return 1
-  state=$(standard_state "$ws" "$sidebar" "$members_json")
+  state=$(standard_state "$ws" "$members_json")
   [[ "$(jq -r .shape <<< "$state")" == true ]] || { echo "  [$ws] shape is still wrong" >&2; return 1; }
   order_matches "$(jq -c .order <<< "$state")" "${ranked[@]}" || { echo "  [$ws] order is still wrong" >&2; return 1; }
-  if [[ -n "$sidebar" ]]; then
-    local width target
-    width=$(jq -r .sidebar_width <<< "$state"); target=$(sidebar_target_px "$(jq -r .ws_width <<< "$state")")
-    (( width >= target - 2 && width <= target + 2 )) || { echo "  [$ws] sidebar is ${width}px, wanted ${target}px" >&2; return 1; }
-  fi
-  echo "[$ws] ${sidebar:+sidebar | }stack of ${#members[@]} (${STACK_LAYOUT})"
+  echo "[$ws] stack of ${#members[@]} (${STACK_LAYOUT})"
 }
 
 # ── dashboard ────────────────────────────────────────────────────────
