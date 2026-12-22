@@ -97,7 +97,7 @@ DASHBOARD=$(printf '%s\n' \
   $'102\t11\tGoogle Chrome\tCalendar - Google Chrome - Matt (Meta)' \
   $'122\t11\tGoogle Chrome\tSomeone (DM) - Meta - Slack - Google Chrome - Matt (Meta)' \
   $'501\t11\tObsidian\tRelease Notes - Obsidian' \
-  $'2012\t11\tOrchest\tOrchest')
+  $'2012\t11\tTodoist\tToday')
 # 3000px wide: Calendar 27% (810), Slack 70% (2100).
 RIGHT=$(printf '%s\n' "102 0 22 810 789" "501 810 22 2190 789" "122 0 811 2100 789" "2012 2100 811 900 789")
 
@@ -133,7 +133,7 @@ run_case swapped "$DASHBOARD" "$(printf '%s\n' "122 0 22 810 789" "501 810 22 21
 grep -q '^join-with' <<< "$CHANGES" || fail "left Calendar and Slack swapped"
 
 echo "4. a stranger on ws 11 gets the rebuild, which evicts it"
-run_case stranger "$(printf '%s\n' "$DASHBOARD" $'72\t11\tTodoist\tToday')" "$RIGHT"
+run_case stranger "$(printf '%s\n' "$DASHBOARD" $'72\t11\tFinder\tDownloads')" "$RIGHT"
 grep -q 'evicting foreign window 72' <<< "$OUT" || fail "did not evict 72"
 [[ "$(awk -F'\t' '$1==72{print $2}' "$CASE_DIR/windows.tsv")" == Z ]] || fail "72 is still on ws 11"
 

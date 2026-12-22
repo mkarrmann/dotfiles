@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Called by AeroSpace on-window-detected to integrate new windows into the
-# sidebar+accordion layout on workspaces that have an Orchest sidebar.
-# NOTE: dormant twice over: the hook is disabled in aerospace.toml, and
-# startup-windows no longer opens Orchest sidebars.
+# flat accordion layout of managed workspaces 1-8.
+# NOTE: dormant: the hook is disabled in aerospace.toml.
 #
 # Always does a full `arrange-workspaces --force` rebuild. Earlier versions
 # tried `aerospace move right` to slot the new window into the existing
@@ -28,22 +27,13 @@ sleep 0.3
 wid="${AEROSPACE_WINDOW_ID}"
 [[ -z "$wid" ]] && exit 0
 
-info=$(aerospace list-windows --all --format '%{window-id}|%{workspace}|%{window-title}' 2>/dev/null \
+info=$(aerospace list-windows --all --format '%{window-id}|%{workspace}' 2>/dev/null \
   | grep "^${wid}|")
 [[ -z "$info" ]] && exit 0
 
 ws=$(echo "$info" | cut -d'|' -f2)
-title=$(echo "$info" | cut -d'|' -f3-)
 
-# Don't move Orchest sidebar windows
-[[ "$title" == *"Orchest ["* ]] && exit 0
-
-# Only act on managed workspaces 1-9
-case "$ws" in [1-9]) ;; *) exit 0 ;; esac
-
-# Only act if this workspace has an Orchest sidebar (i.e. the layout is set up)
-has_orchest=$(aerospace list-windows --workspace "$ws" --format '%{window-title}' 2>/dev/null \
-  | grep -c 'Orchest \[')
-[[ "$has_orchest" -eq 0 ]] && exit 0
+# Only act on managed workspaces 1-8
+case "$ws" in [1-8]) ;; *) exit 0 ;; esac
 
 arrange-workspaces --force "$ws" >/dev/null 2>&1

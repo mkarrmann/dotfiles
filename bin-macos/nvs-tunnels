@@ -6,20 +6,15 @@ set -euo pipefail
 #
 # Sets up:
 #   - Forward tunnels (-t) for each nvim session's RPC port
-#   - One candidate-specific Omnigent forward reused by the Mac proxy
-#   - Reverse tunnels (-r) for clipboard relay, ACP persistence, and Orchest integration
+#   - Reverse tunnels (-r) for clipboard relay and ACP persistence
 #   - Remote headless nvim servers via nvs --server-only
 #   - Local clipboard listener (nvs-clip-listen) for receiving yanked text
-#   - On connecting, startup-windows --deferred for the windows that waited on it
 #
 # Auto-reconnects if the ET session terminates (devvm restart, network
 # outage beyond ET's tolerance, Duo expiry). Duo re-auth may be required.
 #
-# Usage: nvs-tunnels HOST [--t3-pairing] [--range BASE] [--label LABEL]
-#                   [SESSION[:WORKDIR] ...]
+# Usage: nvs-tunnels HOST [--range BASE] [--label LABEL] [SESSION[:WORKDIR] ...]
 # Example: nvs-tunnels devvm36111.ftw0.facebook.com FTW-checkout1:~/checkout1
-# --t3-pairing also mints the T3 Code pairing tokens the Mac's T3 Code windows
-# need (bin-macos/startup-windows adds it while those windows are on).
 # --range BASE also forwards the host's whole nvim port range, 7000-7999, to
 # BASE..BASE+999 here: every session bin/nvs-ensure starts there later, and
 # nvs-control on 7999, is reachable with no new connection (bin-macos/nvs-open).
@@ -29,36 +24,17 @@ set -euo pipefail
 
 NVS_CLIP_PORT="${NVS_CLIP_PORT:-8765}"
 PERSISTENCE_PORT="${PERSISTENCE_PORT:-7847}"
-ORCHEST_REMOTE_PORT="${ORCHEST_REMOTE_PORT:-13100}"
-ORCHEST_LOCAL_PORT="${ORCHEST_LOCAL_PORT:-3100}"
 NVS_TUNNEL_BOOTSTRAP_LOCK_DIR="${NVS_TUNNEL_BOOTSTRAP_LOCK_DIR:-/tmp/nvs-tunnel-bootstrap.lock}"
 NVS_TUNNEL_MONITOR_INTERVAL="${NVS_TUNNEL_MONITOR_INTERVAL:-1}"
 NVS_TUNNEL_RETRY_DELAY="${NVS_TUNNEL_RETRY_DELAY:-5}"
 NVS_TUNNEL_MAX_ATTEMPTS="${NVS_TUNNEL_MAX_ATTEMPTS:-0}"
-OMNIGENT_PORT="${OMNIGENT_PORT:-$(omnigent-server-url --port)}"
-OMNIGENT_PRIMARY_FQDN="${OMNIGENT_PRIMARY_FQDN:-$(omnigent-server-url --primary)}"
-OMNIGENT_STANDBY_FQDN="${OMNIGENT_STANDBY_FQDN:-$(omnigent-server-url --standby)}"
-OMNIGENT_PRIMARY_TUNNEL_PORT="${OMNIGENT_PRIMARY_TUNNEL_PORT:-$(omnigent-server-url --primary-tunnel-port)}"
-OMNIGENT_STANDBY_TUNNEL_PORT="${OMNIGENT_STANDBY_TUNNEL_PORT:-$(omnigent-server-url --standby-tunnel-port)}"
-TOPOLOGY_FILE="${OMNIGENT_TOPOLOGY_FILE:-${DOTFILES_DIR:-$HOME/dotfiles}/omnigent_config/topology.env}"
-topology_value() {
-  local value
-  value="$(sed -n "s/^$1=//p" "$TOPOLOGY_FILE" 2>/dev/null | tail -n 1)"
-  printf '%s' "${value:-$2}"
-}
-T3_PORT="${T3_PORT:-$(topology_value T3_PORT 3780)}"
-T3_PRIMARY_TUNNEL_PORT="${T3_PRIMARY_TUNNEL_PORT:-$(topology_value T3_PRIMARY_TUNNEL_PORT 13780)}"
-T3_STANDBY_TUNNEL_PORT="${T3_STANDBY_TUNNEL_PORT:-$(topology_value T3_STANDBY_TUNNEL_PORT 23780)}"
-
-host="${1:?usage: nvs-tunnels HOST [--t3-pairing] [--range BASE] [--label LABEL] [SESSION[:WORKDIR] ...]}"
+host="${1:?usage: nvs-tunnels HOST [--range BASE] [--label LABEL] [SESSION[:WORKDIR] ...]}"
 shift
-t3_pairing=false
 range_base=""
 label=""
 sessions=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --t3-pairing) t3_pairing=true; shift ;;
     --range) range_base="${2:?--range needs a BASE port}"; shift 2 ;;
     --label) label="${2:?--label needs a value}"; shift 2 ;;
     *) sessions+=("$1"); shift ;;
@@ -107,105 +83,16 @@ if [[ -n "$range_base" ]]; then
   echo "  nvim range 7000-7999 -> localhost:${range_base}-$((range_base + 999)) (nvs-control on $((range_base + 999)))"
 fi
 
-case "$host" in
-  "$OMNIGENT_PRIMARY_FQDN")
-    omnigent_local_port="$OMNIGENT_PRIMARY_TUNNEL_PORT"
-    t3_local_port="$T3_PRIMARY_TUNNEL_PORT"
-    ;;
-  "$OMNIGENT_STANDBY_FQDN")
-    omnigent_local_port="$OMNIGENT_STANDBY_TUNNEL_PORT"
-    t3_local_port="$T3_STANDBY_TUNNEL_PORT"
-    ;;
-  *)
-    omnigent_local_port=""
-    t3_local_port=""
-    ;;
-esac
-if [[ -n "$omnigent_local_port" ]]; then
-  tunnel_spec+=",${omnigent_local_port}:${OMNIGENT_PORT}"
-  echo "  Omnigent candidate -> localhost:${omnigent_local_port}"
-fi
-# The candidate's one T3 Code server (t3@checkouts, systemd/t3@.service) on
-# T3_PORT there, and on the candidate's own port here, which every
-# workspace window on this host opens (bin-macos/workspaces).
-if [[ -n "$t3_local_port" ]]; then
-  tunnel_spec+=",${t3_local_port}:${T3_PORT}"
-  echo "  T3 Code -> localhost:${t3_local_port}"
-fi
-
 # Server lifecycle is owned by systemd --user on the devvm
 # (~/dotfiles/systemd/nvs@.service, enabled per ~/.config/nvs/sessions).
-# The Omnigent server and execution host are likewise owned by systemd
-# (omnigent-server.service on the HUB, omnigent-host.service on every devserver),
-# Refresh the candidate's private Persistent Storage mount inside this already
-# authenticated connection. This preserves cold-boot recovery without a
-# separate Mac discovery login; failure stays non-fatal because the hub startup
-# gate remains fail-closed and the next ET reconnect retries it.
 ready_marker="NVS_TUNNEL_READY"
-# t3-pairing-tokens mints one-time pairing tokens from the candidate's T3 Code
-# server inside this already-authenticated session; save_t3_pairing_tokens below
-# pools them for startup-windows. Every devserver workspace window pairs with
-# each candidate's server, so it takes one from every host's pool: twice the
-# windows leaves room for windows reopened before the next reconnect.
-t3_mint=""
-if [[ "$t3_pairing" == true ]]; then
-  t3_windows=$(workspaces --json 2>/dev/null | jq '[.workspaces[] | select((.t3Url // "") != "")] | length' 2>/dev/null || echo 8)
-  t3_mint="(\$HOME/dotfiles/bin/t3-pairing-tokens $((2 * ${t3_windows:-8})) 2>/dev/null || true) & "
-fi
 nvs_status=""
 [[ -z "$session_names" ]] || nvs_status="nvs-status${session_names}; "
 # sync.sh stages and enables nvs-control.socket but does not start it; the
 # first --range connection does. Nothing on a host that has not staged it.
 control_start=""
 [[ -z "$range_base" ]] || control_start="(systemctl --user start nvs-control.socket >/dev/null 2>&1 || true); "
-# Only a hub candidate has Omnigent storage to remount; any other host
-# (bin-macos/nvs-open's OnDemands) runs no Omnigent at all.
-omnigent_refresh=""
-[[ -z "$omnigent_local_port" ]] || omnigent_refresh="(\$HOME/bin/omnigent-hub cache-routing --force-remount --json >/dev/null 2>&1 || true) & "
-remote_cmd="echo ${ready_marker}; ${omnigent_refresh}${t3_mint}${control_start}${nvs_status}exec sleep infinity"
-T3_PAIRING_DIR="${T3_PAIRING_DIR:-$HOME/.local/state/t3-pairing}"
-saved_t3_tokens=""
-
-# Pool each "T3_PAIR TOKEN" line once, as a file of its own in
-# $T3_PAIRING_DIR/HOST. Once only: startup-windows deletes a token it uses, and
-# it must not come back.
-save_t3_pairing_tokens() {
-  local token
-  [[ "$t3_pairing" == true ]] || return 0
-  while read -r _ token; do
-    [[ -n "$token" && " $saved_t3_tokens " != *" $token "* ]] || continue
-    saved_t3_tokens+=" $token"
-    mkdir -p "$T3_PAIRING_DIR/$host"
-    chmod 700 "$T3_PAIRING_DIR" "$T3_PAIRING_DIR/$host"
-    (umask 077 && printf '%s\n' "$token" > "$(mktemp "$T3_PAIRING_DIR/$host/token.XXXXXX")")
-  done < <(grep -aoE 'T3_PAIR [A-Za-z0-9_-]+' "$attempt_log" 2>/dev/null || true)
-}
-
-# startup-windows never waits on Duo: the windows that need this tunnel (this
-# host's T3 Code windows) it leaves for
-# `startup-windows --deferred`, started here each time the tunnel connects. That
-# run queues behind a startup-windows still going and returns at once when
-# nothing waits, so a reconnect costs nothing. Detached: this loop must not
-# wait on it, and it must outlive this window.
-STARTUP_WINDOWS_BIN="${STARTUP_WINDOWS_BIN:-startup-windows}"
-STARTUP_DEFERRED_LOG="${STARTUP_DEFERRED_LOG:-$HOME/.local/state/startup-windows-logs/deferred.log}"
-start_deferred_windows() {
-  if ! command -v "$STARTUP_WINDOWS_BIN" >/dev/null 2>&1; then
-    echo "WARNING: $STARTUP_WINDOWS_BIN is not on PATH; windows waiting on this tunnel stay closed" >&2
-    return 0
-  fi
-  mkdir -p "$(dirname "$STARTUP_DEFERRED_LOG")"
-  { echo "== $host connected"; nohup "$STARTUP_WINDOWS_BIN" --deferred; } \
-    >> "$STARTUP_DEFERRED_LOG" 2>&1 < /dev/null &
-  disown
-}
-
-# A new session's server mints new tokens; the pool's old ones may come from a
-# server that has since restarted, or be past their 12 hours.
-clear_t3_pairing_tokens() {
-  [[ "$t3_pairing" == true ]] || return 0
-  rm -rf "${T3_PAIRING_DIR:?}/$host"
-}
+remote_cmd="echo ${ready_marker}; ${control_start}${nvs_status}exec sleep infinity"
 
 # Start clipboard listener if not already running
 nvs-clip-listen &
@@ -310,15 +197,14 @@ while true; do
   echo ""
 
   attempt_log=$(mktemp "${TMPDIR:-/tmp}/nvs-tunnels.XXXXXX")
-  clear_t3_pairing_tokens
 
   # ET requires reverse tunnels to be merged into a single -r flag
   # (comma-separated), not passed as multiple -r flags. Same shape as
   # the -t forward-tunnel spec built above.
   NVS_TUNNEL_BOOTSTRAP=v3 x2ssh -et "$host" \
     -t "$tunnel_spec" \
-    -r "$NVS_CLIP_PORT:$NVS_CLIP_PORT,$PERSISTENCE_PORT:$PERSISTENCE_PORT,$ORCHEST_REMOTE_PORT:$ORCHEST_LOCAL_PORT" \
-    -c "zsh -lc '${remote_cmd}'" > >(tee "$attempt_log" | grep --line-buffered -v 'T3_PAIR ') 2>&1 &
+    -r "$NVS_CLIP_PORT:$NVS_CLIP_PORT,$PERSISTENCE_PORT:$PERSISTENCE_PORT" \
+    -c "zsh -lc '${remote_cmd}'" > >(tee "$attempt_log") 2>&1 &
   et_pid=$!
 
   attempt_failed=false
@@ -327,9 +213,7 @@ while true; do
     if [[ "$attempt_ready" == false ]] && grep -Fq "$ready_marker" "$attempt_log"; then
       attempt_ready=true
       release_bootstrap_lock
-      start_deferred_windows
     fi
-    save_t3_pairing_tokens
 
     if grep -Eq 'Client is not registered|Error starting ET process through ssh|Error initializing connection' "$attempt_log"; then
       attempt_failed=true

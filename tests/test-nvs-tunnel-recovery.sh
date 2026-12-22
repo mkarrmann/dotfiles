@@ -11,17 +11,6 @@ failures=0
 fail() { echo "  FAIL: $*" >&2; failures=$((failures + 1)); }
 
 mkdir -p "$TMP/bin"
-cat > "$TMP/bin/omnigent-server-url" <<'EOF'
-#!/usr/bin/env bash
-case "$1" in
-  --port) echo 6767 ;;
-  --primary) echo primary.example.com ;;
-  --standby) echo standby.example.com ;;
-  --primary-tunnel-port) echo 16767 ;;
-  --standby-tunnel-port) echo 26767 ;;
-  *) exit 2 ;;
-esac
-EOF
 cat > "$TMP/bin/nvs-clip-listen" <<'EOF'
 #!/usr/bin/env bash
 exit 0
@@ -43,12 +32,6 @@ case "$FAKE_MODE" in
     echo "NVS_TUNNEL_READY"
     sleep 0.3
     ;;
-  t3pair)
-    echo "NVS_TUNNEL_READY"
-    echo "T3_PAIR TOKENabc123"
-    echo "T3_PAIR TOKENdef456"
-    sleep 0.5
-    ;;
   ready)
     echo "NVS_TUNNEL_READY"
     ;;
@@ -66,21 +49,15 @@ case "$FAKE_MODE" in
   *) exit 2 ;;
 esac
 EOF
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$FAKE_STARTUP"\n' > "$TMP/bin/startup-windows"
-export FAKE_STARTUP="$TMP/startup-calls"
-chmod +x "$TMP/bin/omnigent-server-url" "$TMP/bin/nvs-clip-listen" "$TMP/bin/x2ssh" "$TMP/bin/startup-windows"
-# T3 Code's ports, off the shipped values so the test sees they come from here.
-printf '%s\n' T3_PORT=4780 T3_PRIMARY_TUNNEL_PORT=41780 T3_STANDBY_TUNNEL_PORT=42780 > "$TMP/topology.env"
+chmod +x "$TMP/bin/nvs-clip-listen" "$TMP/bin/x2ssh"
 
 run_tunnels() {
   PATH="$TMP/bin:/usr/bin:/bin" \
     TMPDIR="$TMP" \
-    OMNIGENT_TOPOLOGY_FILE="$TMP/topology.env" \
     NVS_TUNNEL_BOOTSTRAP_LOCK_DIR="$TMP/bootstrap.lock" \
     NVS_TUNNEL_MONITOR_INTERVAL=0.05 \
     NVS_TUNNEL_RETRY_DELAY=0 \
     NVS_TUNNEL_MAX_ATTEMPTS="$1" \
-    STARTUP_DEFERRED_LOG="$TMP/deferred.log" \
     "$TUNNELS" "${@:2}"
 }
 
@@ -102,27 +79,6 @@ grep -Fq "ET bootstrap failed; terminating this attempt so it can retry." "$TMP/
   || fail "bootstrap lock survived after nvs-tunnels exited"
 grep -Fq -- "-c zsh -lc 'echo NVS_TUNNEL_READY;" "$FAKE_ARGS" \
   || fail "remote readiness command is not safely nested inside zsh -lc"
-
-# startup_calls -> the startup-windows invocations so far, once the detached
-# ones have had a moment to land.
-startup_calls() {
-  sleep 0.3
-  cat "$FAKE_STARTUP" 2>/dev/null || true
-}
-
-echo "1b. connecting starts the deferred windows once, and a failed attempt does not"
-[[ "$(startup_calls)" == "--deferred" ]] \
-  || fail "expected exactly one 'startup-windows --deferred' for one connection, got: $(startup_calls)"
-grep -Fq "== primary.example.com connected" "$TMP/deferred.log" \
-  || fail "the deferred run's log does not say which tunnel started it"
-
-echo "1c. every reconnect starts it again (it returns at once when nothing waits)"
-: > "$FAKE_STARTUP"
-export FAKE_MODE=connected
-run_tunnels 2 primary.example.com TEST-checkout1 > "$TMP/ready.out" 2>&1 \
-  || fail "two clean connections failed"
-[[ "$(startup_calls)" == $'--deferred\n--deferred' ]] \
-  || fail "expected one 'startup-windows --deferred' per connection, got: $(startup_calls)"
 
 echo "2. concurrent tunnel processes serialize interactive bootstrap"
 export FAKE_MODE=serialize
@@ -149,23 +105,16 @@ wait "$standby_pid" || fail "standby serialized run failed"
 [[ "$(sed -n '2p' "$FAKE_ENTRIES")" == standby.example.com ]] \
   || fail "standby did not enter bootstrap second"
 
-echo "3. only a hub's tunnel remounts Omnigent storage; another host's gets the range and nvs-control"
+echo "2b. a --range tunnel forwards the nvim range and starts nvs-control"
 export FAKE_MODE=ready
 : > "$FAKE_ARGS"
 run_tunnels 1 od.example.com --range 32000 --label od > "$TMP/od.out" 2>&1 \
-  || fail "a --range tunnel to a non-hub host failed"
+  || fail "a --range tunnel failed"
 od_args="$(cat "$FAKE_ARGS")"
 [[ "$od_args" == *"-t 32000-32999:7000-7999 "* ]] \
-  || fail "the non-hub tunnel does not forward the nvim range alone: $od_args"
+  || fail "the tunnel does not forward the nvim range alone: $od_args"
 [[ "$od_args" == *"systemctl --user start nvs-control.socket"* ]] \
-  || fail "the non-hub tunnel does not start nvs-control: $od_args"
-[[ "$od_args" != *"omnigent-hub"* ]] \
-  || fail "the non-hub tunnel runs omnigent-hub on the host: $od_args"
-: > "$FAKE_ARGS"
-run_tunnels 1 primary.example.com --range 30000 TEST-checkout1 > "$TMP/hub.out" 2>&1 \
-  || fail "a --range tunnel to the primary failed"
-grep -Fq "omnigent-hub cache-routing --force-remount" "$FAKE_ARGS" \
-  || fail "the primary's tunnel no longer refreshes Omnigent routing"
+  || fail "the tunnel does not start nvs-control: $od_args"
 
 extract_fn() {
   awk -v fn="$1" '
@@ -175,33 +124,26 @@ extract_fn() {
   ' "$STARTUP"
 }
 
-for fn in tunnel_command_is_current tunnel_et_is_stuck t3_forwards_for_host; do
+for fn in tunnel_command_is_current tunnel_et_is_stuck; do
   body=$(extract_fn "$fn")
   [[ -n "$body" ]] || { echo "could not extract $fn" >&2; exit 1; }
   eval "$body"
 done
 
-OMNIGENT_PRIMARY_FQDN=primary.example.com
-OMNIGENT_STANDBY_FQDN=standby.example.com
-OMNIGENT_PRIMARY_TUNNEL_PORT=16767
-OMNIGENT_STANDBY_TUNNEL_PORT=26767
-OMNIGENT_PORT=6767
-T3_PORT=4780
-T3_PRIMARY_TUNNEL_PORT=41780
-T3_STANDBY_TUNNEL_PORT=42780
-STARTUP_T3_WINDOWS=1
 TRANSPORT_STATE=connected
 TUNNEL_HOST=primary.example.com
-TUNNEL_FORWARDS="7001:7001,30000-30999:7000-7999,16767:6767,41780:4780"
-TUNNEL_REMOTE='($HOME/dotfiles/bin/t3-pairing-tokens 14 || true) & nvs-status; exec sleep infinity'
-
-workspaces() {
-  echo '{"workspaces":[{"workspace":"2","kind":"devserver","host":"primary.example.com","checkout":"/home/u/checkout1"}]}'
-}
+TUNNEL_FORWARDS="7001:7001,30000-30999:7000-7999"
+TUNNEL_REMOTE='nvs-status; exec sleep infinity'
+# TUNNEL_COMMAND, when set, is the whole x2ssh command line ps shows.
+TUNNEL_COMMAND=""
 
 ps() {
   if [[ "$*" == "-axo command" ]]; then
-    echo "x2ssh -et $TUNNEL_HOST -t $TUNNEL_FORWARDS -c zsh -lc 'echo NVS_TUNNEL_READY; $TUNNEL_REMOTE'"
+    if [[ -n "$TUNNEL_COMMAND" ]]; then
+      echo "$TUNNEL_COMMAND"
+    else
+      echo "x2ssh -et $TUNNEL_HOST -t $TUNNEL_FORWARDS -c zsh -lc 'echo NVS_TUNNEL_READY; $TUNNEL_REMOTE'"
+    fi
   else
     echo "123|50001"
   fi
@@ -233,47 +175,6 @@ lsof() {
   return 1
 }
 
-echo "2b. T3 Code pairing tokens from the session are pooled privately, not shown, replacing an earlier session's"
-export FAKE_MODE=t3pair
-mkdir -p "$TMP/pairing/primary.example.com"
-echo STALEtoken > "$TMP/pairing/primary.example.com/token.old"
-T3_PAIRING_DIR="$TMP/pairing" run_tunnels 1 primary.example.com --t3-pairing TEST-checkout1 > "$TMP/t3pair.out" 2>&1 || true
-[[ "$(cat "$TMP/pairing/primary.example.com/"* 2>/dev/null | sort | tr '\n' ' ')" == "TOKENabc123 TOKENdef456 " ]] \
-  || fail "the pool of primary.example.com is not exactly this session's tokens: $(cat "$TMP/pairing/primary.example.com/"* 2>/dev/null | tr '\n' ' ')"
-for token_file in "$TMP/pairing/primary.example.com/"*; do
-  [[ "$(stat -c %a "$token_file" 2>/dev/null || stat -f %Lp "$token_file")" == 600 ]] \
-    || fail "pairing token file $token_file is not private"
-done
-if grep -Fq TOKENabc123 "$TMP/t3pair.out"; then
-  fail "pairing token was printed to the tunnel window"
-fi
-grep -Eq -- "t3-pairing-tokens [0-9]+" "$FAKE_ARGS" || fail "remote command does not mint a pool of T3 Code pairing tokens"
-grep -Fq -- "--t3-pairing" "$FAKE_ARGS" && fail "the option reached the remote side as a session"
-: > "$FAKE_ARGS"
-T3_PAIRING_DIR="$TMP/pairing-off" run_tunnels 1 primary.example.com TEST-checkout1 > "$TMP/t3pair-off.out" 2>&1 || true
-grep -Fq -- "t3-pairing-tokens" "$FAKE_ARGS" && fail "a tunnel without --t3-pairing mints T3 Code pairing tokens"
-[[ ! -e "$TMP/pairing-off/primary.example.com" ]] || [[ -z "$(ls -A "$TMP/pairing-off/primary.example.com")" ]] \
-  || fail "a tunnel without --t3-pairing pooled tokens"
-
-echo "2c. a candidate's tunnel forwards its one T3 Code server, the forward startup-windows expects"
-export FAKE_MODE=ready
-# t3_forwards HOST SESSION... -> the forwards nvs-tunnels gives x2ssh other than
-# each nvim session's (PORT:PORT) and the candidate's Omnigent one (to 6767).
-t3_forwards() {
-  : > "$FAKE_ARGS"
-  run_tunnels 1 "$@" > /dev/null 2>&1 || true
-  sed -n 's/.* -t \([^ ]*\) .*/\1/p' "$FAKE_ARGS" | head -1 | tr ',' '\n' \
-    | awk -F: '$1 != $2 && $2 != 6767' | paste -sd, -
-}
-got=$(t3_forwards primary.example.com TEST-checkout1 TEST-checkout2 TEST-checkout4)
-[[ "$got" == 41780:4780 ]] || fail "the primary's T3 Code forwards are '$got', not its one server's 41780:4780"
-[[ "$got" == "$(t3_forwards_for_host primary.example.com)" ]] \
-  || fail "startup-windows expects '$(t3_forwards_for_host primary.example.com)' of the primary's tunnel, which forwards '$got'"
-got=$(t3_forwards standby.example.com TEST-checkout1)
-[[ "$got" == 42780:4780 ]] || fail "the standby's T3 Code forwards are '$got', not its one server's 42780:4780"
-got=$(t3_forwards other.example.com TEST-checkout1)
-[[ -z "$got" ]] || fail "a host that is not a candidate got T3 Code forwards '$got'"
-
 echo "3. startup-windows accepts a tunnel with a connected ET transport"
 TRANSPORT_STATE=connected
 tunnel_command_is_current primary.example.com \
@@ -290,53 +191,28 @@ TRANSPORT_STATE=pending
 tunnel_command_is_current primary.example.com \
   || fail "pre-listener ET bootstrap was classified as stale"
 
-echo "6. startup-windows rebuilds a tunnel that lacks its T3 Code forward"
+echo "6. startup-windows keeps the tunnel nvs-tunnels builds for a startup-windows row"
 TRANSPORT_STATE=connected
-TUNNEL_FORWARDS="7001:7001,30000-30999:7000-7999,16767:6767"
-if tunnel_command_is_current primary.example.com; then
-  fail "tunnel without its T3 Code forward was classified as current"
-fi
+: > "$FAKE_ARGS"
+run_tunnels 1 primary.example.com --range 30000 TEST-checkout1 > /dev/null 2>&1 \
+  || fail "a --range tunnel to primary.example.com failed"
+TUNNEL_COMMAND="x2ssh $(head -n 1 "$FAKE_ARGS")"
+tunnel_command_is_current primary.example.com \
+  || fail "the tunnel nvs-tunnels builds is rebuilt by startup-windows: $TUNNEL_COMMAND"
+TUNNEL_COMMAND=""
 
-echo "6b. startup-windows rebuilds a tunnel that forwards a T3 Code server per checkout"
-TUNNEL_FORWARDS="7001:7001,30000-30999:7000-7999,16767:6767,41781:4781,41782:4782"
-if tunnel_command_is_current primary.example.com; then
-  fail "tunnel with the old per-checkout T3 Code forwards was classified as current"
-fi
+echo "7. startup-windows keeps a tunnel started with the forwards nvs-tunnels used to add"
+TUNNEL_FORWARDS="7001:7001,30000-30999:7000-7999,16767:6767,13780:3780"
+TUNNEL_REMOTE='($HOME/bin/omnigent-hub cache-routing --force-remount --json || true) & ($HOME/dotfiles/bin/t3-pairing-tokens 16 || true) & nvs-status; exec sleep infinity'
+tunnel_command_is_current primary.example.com \
+  || fail "a running tunnel with the old Omnigent and T3 Code forwards would be rebuilt"
 
-echo "7. startup-windows rebuilds a tunnel whose session does not mint T3 Code pairing tokens"
-TUNNEL_FORWARDS="7001:7001,30000-30999:7000-7999,16767:6767,41780:4780"
+echo "8. startup-windows rebuilds a tunnel from before its nvim range forward"
+TUNNEL_FORWARDS="7001:7001"
 TUNNEL_REMOTE='nvs-status; exec sleep infinity'
 if tunnel_command_is_current primary.example.com; then
-  fail "tunnel without the pairing-token step was classified as current"
+  fail "tunnel without the 7000-7999 range forward was classified as current"
 fi
-TUNNEL_REMOTE='($HOME/dotfiles/bin/t3-pairing-tokens || true) & nvs-status; exec sleep infinity'
-if tunnel_command_is_current primary.example.com; then
-  fail "tunnel minting a token per checkout, from before the pool, was classified as current"
-fi
-
-echo "7b. a candidate with no devserver workspace needs no T3 Code forward"
-TUNNEL_HOST=standby.example.com
-TUNNEL_FORWARDS="7001:7001,31000-31999:7000-7999,26767:6767"
-tunnel_command_is_current standby.example.com \
-  || fail "the standby's tunnel was rebuilt for a T3 Code forward no workspace uses"
-TUNNEL_HOST=primary.example.com
-
-echo "8. with T3 Code windows off, a tunnel without T3 Code forwards is current"
-STARTUP_T3_WINDOWS=0
-TUNNEL_FORWARDS="7001:7001,30000-30999:7000-7999,16767:6767"
-tunnel_command_is_current primary.example.com \
-  || fail "tunnel without T3 Code forwards was rebuilt while T3 Code windows are off"
-
-echo "9. startup-windows rebuilds a hub tunnel from before its nvim range forward"
-STARTUP_T3_WINDOWS=1
-TUNNEL_FORWARDS="7001:7001,16767:6767,41780:4780"
-TUNNEL_REMOTE='($HOME/dotfiles/bin/t3-pairing-tokens 14 || true) & nvs-status; exec sleep infinity'
-if tunnel_command_is_current primary.example.com; then
-  fail "hub tunnel without the 7000-7999 range forward was classified as current"
-fi
-TUNNEL_FORWARDS="7001:7001,30000-30999:7000-7999,16767:6767,41780:4780"
-tunnel_command_is_current primary.example.com \
-  || fail "hub tunnel with the range forward was rebuilt"
 
 if [[ "$failures" -ne 0 ]]; then
   echo "nvs tunnel recovery tests: $failures failure(s)" >&2

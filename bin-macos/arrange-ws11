@@ -7,7 +7,7 @@ set -uo pipefail
 #   ┌──────────────┬──────────────────────┐
 #   │ Calendar 27% │ Obsidian         73% │   top row (internalfb calendar)
 #   ├──────────────┴──────────────────────┤
-#   │ Slack 70%             │ Orchest  30% │   bottom row (Slack / Orchest)
+#   │ Slack 70%             │ Todoist  30% │   bottom row (Slack / Todoist)
 #   └──────────────────────┴──────────────┘
 #
 # Rows are 50/50 height; per-row width splits are TOP_LEFT_PCT / BOT_LEFT_PCT.
@@ -40,7 +40,7 @@ set -uo pipefail
 #   resolving the same regex twice can yield two different windows. When
 #   startup-windows reserves the dashboard's Chrome windows it passes their ids
 #   in WS11_CAL_WINDOW_ID / WS11_SLACK_WINDOW_ID (WS11_OBS_WINDOW_ID and
-#   WS11_ORCH_WINDOW_ID are honoured too) and those win outright. Title matching
+#   WS11_TODOIST_WINDOW_ID are honoured too) and those win outright. Title matching
 #   is only the fallback for a standalone run, and it never takes a Chrome
 #   window off another workspace — it opens a fresh one instead.
 #
@@ -86,7 +86,6 @@ SLACK_URL="https://app.slack.com/client"
 # Identity matchers: app name + window-title regex. Order = TL, TR, BL, BR.
 CAL_TITLE_RE='^Calendar\b'
 SLACK_TITLE_RE=' - Slack - '
-ORCHEST_TITLE_RE='^Orchest$'
 ATTEMPTS="${WS11_ATTEMPTS:-4}"
 ENSURE_WINDOWS=false
 
@@ -299,27 +298,27 @@ SNAP=$(snapshot)
 CAL=$(claimed_window   "$SNAP" "${WS11_CAL_WINDOW_ID:-}"   "$CHROME_APP" Calendar) || CAL=""
 SLACK=$(claimed_window "$SNAP" "${WS11_SLACK_WINDOW_ID:-}" "$CHROME_APP" Slack)    || SLACK=""
 OBS=$(claimed_window   "$SNAP" "${WS11_OBS_WINDOW_ID:-}"   Obsidian      Obsidian) || OBS=""
-ORCH=$(claimed_window  "$SNAP" "${WS11_ORCH_WINDOW_ID:-}"  Orchest       Orchest)  || ORCH=""
+TODOIST=$(claimed_window "$SNAP" "${WS11_TODOIST_WINDOW_ID:-}" Todoist       Todoist)  || TODOIST=""
 
 for attempt in $(seq 1 8); do
   [[ "$attempt" -gt 1 ]] && SNAP=$(snapshot)
   [[ -z "$CAL"  ]] && CAL=$(resolve_window  "$SNAP" "$CHROME_APP" "$CAL_TITLE_RE"     own)
   [[ -z "$SLACK" ]] && SLACK=$(resolve_window "$SNAP" "$CHROME_APP" "$SLACK_TITLE_RE"   own)
   [[ -z "$OBS"  ]] && OBS=$(resolve_window  "$SNAP" Obsidian      '.'                 any)
-  [[ -z "$ORCH" ]] && ORCH=$(resolve_window "$SNAP" Orchest       "$ORCHEST_TITLE_RE" any)
-  [[ -n "$CAL" && -n "$SLACK" && -n "$OBS" && -n "$ORCH" ]] && break
+  [[ -z "$TODOIST" ]] && TODOIST=$(resolve_window "$SNAP" Todoist       '.'              any)
+  [[ -n "$CAL" && -n "$SLACK" && -n "$OBS" && -n "$TODOIST" ]] && break
   sleep 1
 done
 if [[ "$ENSURE_WINDOWS" == true ]]; then
   [[ -z "$CAL"  ]] && CAL=$(ensure_chrome "$CAL_TITLE_RE" "$CAL_URL")
   [[ -z "$SLACK" ]] && SLACK=$(ensure_chrome "$SLACK_TITLE_RE" "$SLACK_URL")
   [[ -z "$OBS"  ]] && OBS=$(ensure_app_window "Obsidian" '.')
-  [[ -z "$ORCH" ]] && ORCH=$(ensure_app_window "Orchest" "$ORCHEST_TITLE_RE")
+  [[ -z "$TODOIST" ]] && TODOIST=$(ensure_app_window "Todoist" '.')
 fi
-echo "  cal(TL)=$CAL obs(TR)=$OBS slack(BL)=$SLACK orch(BR)=$ORCH"
+echo "  cal(TL)=$CAL obs(TR)=$OBS slack(BL)=$SLACK todoist(BR)=$TODOIST"
 
 missing=0
-for pair in "Calendar $CAL" "Obsidian $OBS" "Slack $SLACK" "Orchest $ORCH"; do
+for pair in "Calendar $CAL" "Obsidian $OBS" "Slack $SLACK" "Todoist $TODOIST"; do
   set -- $pair
   [[ -z "${2:-}" ]] && { echo "WARNING: [ws11] $1 window not found" >&2; missing=1; }
 done
@@ -328,15 +327,15 @@ done
 # that is hard to read off the failure. Only reachable via bad reserved ids,
 # since the four matchers are mutually exclusive.
 if [[ "$missing" -eq 0 ]] &&
-   [[ "$(printf '%s\n' "$CAL" "$OBS" "$SLACK" "$ORCH" | sort -u | wc -l)" -ne 4 ]]; then
-  echo "WARNING: [ws11] slots collide on one window (cal=$CAL obs=$OBS slack=$SLACK orch=$ORCH)" >&2
+   [[ "$(printf '%s\n' "$CAL" "$OBS" "$SLACK" "$TODOIST" | sort -u | wc -l)" -ne 4 ]]; then
+  echo "WARNING: [ws11] slots collide on one window (cal=$CAL obs=$OBS slack=$SLACK todoist=$TODOIST)" >&2
   missing=1
 fi
 
 if [[ "$missing" -ne 0 ]]; then
   if [[ "$ENSURE_WINDOWS" == true ]]; then
     echo "arrange-ws11: some windows are still missing; placing those found on workspace $WS" >&2
-    for wid in "$CAL" "$OBS" "$SLACK" "$ORCH"; do
+    for wid in "$CAL" "$OBS" "$SLACK" "$TODOIST"; do
       [[ -n "$wid" ]] && aerospace move-node-to-workspace --window-id "$wid" "$WS" 2>/dev/null || true
     done
   else
@@ -373,21 +372,21 @@ build_grid() {
   # shellcheck disable=SC2086
   foreign=$(comm -23 \
     <(printf '%s\n' $residents | sort -u) \
-    <(printf '%s\n' "$CAL" "$OBS" "$SLACK" "$ORCH" | sort -u))
+    <(printf '%s\n' "$CAL" "$OBS" "$SLACK" "$TODOIST" | sort -u))
   for wid in $foreign; do
     echo "  evicting foreign window $wid from workspace $WS to $SWEEP_WORKSPACE"
   done
   # shellcheck disable=SC2086
-  evacuate=$(printf '%s\n' $residents "$CAL" "$OBS" "$SLACK" "$ORCH" | awk 'NF && !seen[$0]++')
+  evacuate=$(printf '%s\n' $residents "$CAL" "$OBS" "$SLACK" "$TODOIST" | awk 'NF && !seen[$0]++')
   for wid in $evacuate; do
     aerospace move-node-to-workspace --window-id "$wid" "$SWEEP_WORKSPACE" 2>/dev/null || true
   done
   sleep 0.3
-  for wid in "$CAL" "$OBS" "$SLACK" "$ORCH"; do
+  for wid in "$CAL" "$OBS" "$SLACK" "$TODOIST"; do
     aerospace move-node-to-workspace --window-id "$wid" "$WS" 2>/dev/null || true; sleep 0.15
   done
   sleep 0.2
-  # 2. flatten to a v_tiles column [CAL, OBS, SLACK, ORCH] top->bottom
+  # 2. flatten to a v_tiles column [CAL, OBS, SLACK, TODOIST] top->bottom
   flatten_flat "$CAL" || { echo "  flatten did not converge" >&2; return 1; }
   # 3. join top pair, then bottom pair (focused window becomes the left cell)
   focus_verified "$CAL" "$WS" || return 1
@@ -402,7 +401,7 @@ build_grid() {
     --format '%{window-id}|%{window-parent-container-layout}' 2>/dev/null)
   nonrow=$(awk -F'|' 'NF && $2!="h_tiles"{c++} END{print c+0}' <<< "$rows")
   actual=$(awk -F'|' 'NF{print $1}' <<< "$rows" | sort -n | tr '\n' ' ')
-  expected=$(printf '%s\n' "$CAL" "$OBS" "$SLACK" "$ORCH" | sort -n | tr '\n' ' ')
+  expected=$(printf '%s\n' "$CAL" "$OBS" "$SLACK" "$TODOIST" | sort -n | tr '\n' ' ')
   if [[ "$actual" != "$expected" ]]; then
     echo "  workspace $WS holds [${actual% }], expected [${expected% }]" >&2
     return 1
@@ -420,7 +419,7 @@ refresh_geom() {
     --format '%{window-id}|%{window-title}' 2>/dev/null)
   GEOM=$(osascript <<'OSA' 2>/dev/null
 set out to ""
-repeat with appName in {"Google Chrome", "Obsidian", "Orchest"}
+repeat with appName in {"Google Chrome", "Obsidian", "Todoist"}
   try
     tell application "System Events" to tell process (appName as string)
       repeat with w in windows
@@ -460,7 +459,7 @@ frame_of() {
   printf '%s\n' "$candidates"
 }
 
-# verify cells via geometry; returns 0 if CAL=TL OBS=TR SLACK=BL ORCH=BR, 1 if wrong,
+# verify cells via geometry; returns 0 if CAL=TL OBS=TR SLACK=BL TODOIST=BR, 1 if wrong,
 # 2 if geometry unavailable (cannot tell)
 TOL=80
 VC_MINX=0; VC_MINY=0
@@ -474,18 +473,18 @@ cell_of() {
 verify_cells() {
   refresh_geom
   [[ -z "$GEOM" ]] && return 2
-  local f_cal f_obs f_slack f_orch f x y
+  local f_cal f_obs f_slack f_todoist f x y
   f_cal=$(frame_of "$CAL");   f_obs=$(frame_of "$OBS")
-  f_slack=$(frame_of "$SLACK"); f_orch=$(frame_of "$ORCH")
+  f_slack=$(frame_of "$SLACK"); f_todoist=$(frame_of "$TODOIST")
   VC_MINX=""; VC_MINY=""
-  for f in "$f_cal" "$f_obs" "$f_slack" "$f_orch"; do
+  for f in "$f_cal" "$f_obs" "$f_slack" "$f_todoist"; do
     set -- $f; x="${1:-}"; y="${2:-}"
     [[ -z "$x" ]] && return 2
     [[ -z "$VC_MINX" || $x -lt $VC_MINX ]] && VC_MINX=$x
     [[ -z "$VC_MINY" || $y -lt $VC_MINY ]] && VC_MINY=$y
   done
   [[ "$(cell_of "$f_cal")" == "TL" && "$(cell_of "$f_obs")" == "TR" \
-     && "$(cell_of "$f_slack")" == "BL" && "$(cell_of "$f_orch")" == "BR" ]]
+     && "$(cell_of "$f_slack")" == "BL" && "$(cell_of "$f_todoist")" == "BR" ]]
 }
 
 # cg_frames ID... -> "ID X Y W H" for each window that exists, in the same
@@ -521,20 +520,20 @@ grid_already_correct() {
   rows=$(aerospace list-windows --workspace "$WS" \
     --format '%{window-id}|%{window-parent-container-layout}|%{workspace-root-container-layout}' 2>/dev/null) || return 1
   ids=$(awk -F'|' 'NF{print $1}' <<< "$rows" | sort -n | tr '\n' ' ')
-  expected=$(printf '%s\n' "$CAL" "$OBS" "$SLACK" "$ORCH" | sort -n | tr '\n' ' ')
+  expected=$(printf '%s\n' "$CAL" "$OBS" "$SLACK" "$TODOIST" | sort -n | tr '\n' ' ')
   [[ "$ids" == "$expected" ]] || return 1
   awk -F'|' 'NF && ($2 != "h_tiles" || $3 != "v_tiles") { bad = 1 } END { exit bad }' <<< "$rows" || return 1
-  frames=$(cg_frames "$CAL" "$OBS" "$SLACK" "$ORCH") || return 1
-  awk -v cal="$CAL" -v obs="$OBS" -v slack="$SLACK" -v orch="$ORCH" \
+  frames=$(cg_frames "$CAL" "$OBS" "$SLACK" "$TODOIST") || return 1
+  awk -v cal="$CAL" -v obs="$OBS" -v slack="$SLACK" -v todoist="$TODOIST" \
       -v mx="$MON_X" -v my="$MON_Y" -v mw="$MON_W" -v mh="$MON_H" \
       -v tl="$TOP_LEFT_PCT" -v bl="$BOT_LEFT_PCT" -v tol="$TOL" '
     NF == 5 { x[$1] = $2; y[$1] = $3; w[$1] = $4; h[$1] = $5; n++ }
     function on(i) { return x[i] >= mx-1 && y[i] >= my-1 && x[i]+w[i] <= mx+mw+1 && y[i]+h[i] <= my+mh+1 }
     function near(a, b) { return a-b <= tol && b-a <= tol }
     END {
-      if (n != 4 || !(on(cal) && on(obs) && on(slack) && on(orch))) exit 1
-      if (!near(y[cal], y[obs]) || !near(y[slack], y[orch]) || y[slack] <= y[cal] + tol) exit 1
-      if (!near(x[cal], mx) || !near(x[slack], mx) || x[obs] <= x[cal] + tol || x[orch] <= x[slack] + tol) exit 1
+      if (n != 4 || !(on(cal) && on(obs) && on(slack) && on(todoist))) exit 1
+      if (!near(y[cal], y[obs]) || !near(y[slack], y[todoist]) || y[slack] <= y[cal] + tol) exit 1
+      if (!near(x[cal], mx) || !near(x[slack], mx) || x[obs] <= x[cal] + tol || x[todoist] <= x[slack] + tol) exit 1
       if (!near(w[cal], mw * tl / 100) || !near(w[slack], mw * bl / 100)) exit 1
     }' <<< "$frames"
 }

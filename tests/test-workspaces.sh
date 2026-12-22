@@ -98,17 +98,6 @@ STARTUP="$ROOT/bin-macos/startup-windows"
 
 sw_rows="$(sed -n '/^WORKSPACES=($/,/^)/p' "$STARTUP" | grep -oE '"[^"]*"' | tr -d '"')"
 
-# Every declared workspace needs an omnigent slot, or it never gets a window to
-# pin and silently keeps the app-global default.
-declared_ws="$(jq -r '.workspaces[].workspace' <<< "$table" | sort -u)"
-omnigent_ws="$(awk -F'|' '$2 == "omnigent" { print ($4 != "" ? $4 : $1) }' <<< "$sw_rows" | sort -u)"
-if [[ "$declared_ws" == "$omnigent_ws" ]]; then
-  pass "every declared workspace has an omnigent slot"
-else
-  fail "workspaces with an omnigent slot differ from the table"
-  diff <(echo "$declared_ws") <(echo "$omnigent_ws") | sed 's/^/    /' >&2
-fi
-
 # The nvs session is still written in both places -- the table declares it and
 # the ghostty row launches it. Until the rows are derived, pin that they agree.
 nvs_mismatch=0
@@ -183,37 +172,8 @@ else
   diff <(echo "$declared_origins") <(echo "$trusted") | sed 's/^/    /' >&2
 fi
 
-echo "== macOS Orchest manifest renders from the table =="
-
-RENDER="$ROOT/bin-macos/orchest-plugins-render"
-SOURCE_MANIFEST="$ROOT/orchest_plugins.macos.json"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-
-dst="$TMP/plugins.json"
-if "$RENDER" "$SOURCE_MANIFEST" "$dst" >/dev/null; then
-  pass "renders"
-else
-  fail "renderer exited non-zero"
-fi
-
-check "leaves no sentinel anywhere in the output" "0" \
-  "$(grep -c '__DERIVED_FROM_WORKSPACE_TABLE__' "$dst" || true)"
-
-# A bypassed renderer must not ship a manifest that attributes nothing.
-jq 'del(.plugins[].config.attribution)' "$SOURCE_MANIFEST" > "$TMP/no-sentinel.json"
-if "$RENDER" "$TMP/no-sentinel.json" "$TMP/never.json" >/dev/null 2>&1; then
-  fail "a source manifest with no sentinel should not render"
-else
-  pass "a source manifest with no sentinel fails loudly"
-fi
-[[ -e "$TMP/never.json" ]] && fail "a failed render must not leave a destination behind"
-
-# sync.sh runs on every login and Orchest reads this file at startup.
-before="$(stat -f %m "$dst")"
-sleep 1
-"$RENDER" "$SOURCE_MANIFEST" "$dst" >/dev/null || fail "re-render exited non-zero"
-check "an unchanged render leaves the destination untouched" "$before" "$(stat -f %m "$dst")"
 
 echo "== T3 Code URLs follow the topology =="
 

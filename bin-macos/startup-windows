@@ -47,9 +47,8 @@ aerospace() {
 # (bash 3.2 cannot wait on an `exec > >(...)`). STARTUP_WINDOWS_TIMESTAMPS=0
 # turns it off. Before the arguments are parsed, which shifts them away: the
 # rerun gets them all. The rerun knows itself by STARTUP_WINDOWS_STAMPED naming its
-# parent: apps this run starts inherit the variable (Ghostty, and the shells and
-# nvs-tunnels' --deferred runs in it), and a leaked value must not turn
-# stamping off there.
+# parent: apps this run starts inherit the variable (Ghostty, and the shells in
+# it), and a leaked value must not turn stamping off there.
 if [[ "${STARTUP_WINDOWS_TIMESTAMPS:-1}" == 1 && "${STARTUP_WINDOWS_STAMPED:-}" != "$PPID" ]]; then
   STARTUP_WINDOWS_STAMPED=$$ PYTHONUNBUFFERED=1 "$0" "$@" 2>&1 \
     | perl -MPOSIX=strftime -MTime::HiRes=time -ne '
@@ -62,105 +61,30 @@ fi
 unset STARTUP_WINDOWS_STAMPED
 
 # ── Args ─────────────────────────────────────────────────────────────
-STARTUP_ARGS=("$@")
-ORCHEST_MODE_FLAG="--prod"
-DEFERRED=false
 STARTUP_FULL=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --orchest-prod) ORCHEST_MODE_FLAG="--prod"; shift ;;
-    --orchest-dev)  ORCHEST_MODE_FLAG="--dev";  shift ;;
-    --deferred)     DEFERRED=true;              shift ;;
-    --full)         STARTUP_FULL=true;          shift ;;
+    --full) STARTUP_FULL=true; shift ;;
     -h|--help)
-      echo "Usage: startup-windows [--orchest-prod|--orchest-dev|--deferred|--full]"
-      echo "  --orchest-prod  (default) launch built Orchest from apps/desktop/out/ (lower memory)"
-      echo "  --orchest-dev   launch Orchest via 'pnpm dev' with HMR"
-      echo "  --deferred      finish only the windows the last run left for a tunnel"
-      echo "                  (bin-macos/nvs-tunnels runs it once it is through Duo)"
-      echo "  --full          check and fix every window, even when nothing changed since"
-      echo "                  the last full run (which a run otherwise skips)"
+      echo "Usage: startup-windows [--full]"
+      echo "  --full  check and fix every window, even when nothing changed since"
+      echo "          the last full run (which a run otherwise skips)"
       exit 0
       ;;
     *) echo "Unknown arg: $1" >&2; exit 2 ;;
   esac
 done
 
-# Rows whose window needs a tunnel that was not through Duo yet ("WS|TYPE", one
-# a line): a T3 Code window needs its devservers' servers. (An Omnigent window
-# does not: it is placed at once and loads when the hub answers.) A run never waits on Duo; it records these as it exits, and the
-# --deferred run each nvs-tunnels starts on connecting finishes them: a T3 Code
-# window, opened on Chrome's error page, loads where it is. A full run
-# starts the list over; --deferred keeps whatever still waits on a tunnel.
-STARTUP_PENDING_FILE="${STARTUP_PENDING_FILE:-$HOME/.local/state/startup-windows-pending}"
-pending_rows=""
-# Set once this run owns the list, so an early exit leaves it as it was.
-pending_ready=false
-row_pending() {
-  [[ $'\n'"$pending_rows"$'\n' == *$'\n'"$1"$'\n'* ]]
-}
-defer_row() {
-  row_pending "$1" || pending_rows="${pending_rows}${pending_rows:+$'\n'}$1"
-}
-# A list older than this is from a day whose tunnels never came up for it, and
-# opening its windows hours later would move windows in use since; it is dropped.
-STARTUP_PENDING_MAX_AGE_MIN=720
-read_pending_file() {
-  [[ -s "$STARTUP_PENDING_FILE" ]] || return 0
-  [[ -z "$(find "$STARTUP_PENDING_FILE" -mmin "+$STARTUP_PENDING_MAX_AGE_MIN" 2>/dev/null)" ]] || return 0
-  cat "$STARTUP_PENDING_FILE"
-}
-save_pending_rows() {
-  [[ "$pending_ready" == true ]] || return 0
-  if [[ -z "$pending_rows" ]]; then
-    rm -f "$STARTUP_PENDING_FILE"
-    return 0
-  fi
-  mkdir -p "$(dirname "$STARTUP_PENDING_FILE")"
-  printf '%s\n' "$pending_rows" > "$STARTUP_PENDING_FILE.tmp"
-  mv "$STARTUP_PENDING_FILE.tmp" "$STARTUP_PENDING_FILE"
-}
-
 # AeroSpace can invoke after-startup-command more than once across a config
-# reload/restart. Only one reconciler may mutate the workspace tree at a time.
-# A --deferred run queues behind whichever run holds the lock, since a tunnel
-# can connect while the run that deferred its windows is still going; a full
-# run queues behind a --deferred one, and otherwise leaves the work to the
-# running one.
+# reload/restart. Only one reconciler may mutate the workspace tree at a time;
+# a run that finds another going leaves the work to it.
 STARTUP_LOCK_DIR="${STARTUP_LOCK_DIR:-/tmp/startup-windows.lock}"
-STARTUP_MODE=full
-[[ "$DEFERRED" != true ]] || STARTUP_MODE=deferred
-# A tunnel reconnecting with nothing deferred costs no lock and no window. The
-# lock is checked first: a run that holds it may yet defer rows, and saves them
-# before letting it go.
-if [[ "$DEFERRED" == true && ! -d "$STARTUP_LOCK_DIR" && -z "$(read_pending_file)" ]]; then
-  echo "No deferred windows."
-  exit 0
-fi
-lock_waiting=false
 missing_pid_checks=0
-# A fast run that turns out to need a full one execs it (same pid) still holding
-# the lock, so no other run gets in between.
-if [[ "${STARTUP_WINDOWS_LOCK_HELD:-}" == "$$" && "$(cat "$STARTUP_LOCK_DIR/pid" 2>/dev/null)" == "$$" ]]; then
-  lock_held=true
-  STARTUP_FULL=true
-else
-  lock_held=false
-fi
-unset STARTUP_WINDOWS_LOCK_HELD
-until [[ "$lock_held" == true ]] || mkdir "$STARTUP_LOCK_DIR" 2>/dev/null; do
+until mkdir "$STARTUP_LOCK_DIR" 2>/dev/null; do
   lock_pid=$(cat "$STARTUP_LOCK_DIR/pid" 2>/dev/null || true)
   if [[ -n "$lock_pid" ]] && kill -0 "$lock_pid" 2>/dev/null; then
-    lock_mode=$(cat "$STARTUP_LOCK_DIR/mode" 2>/dev/null || echo full)
-    if [[ "$DEFERRED" != true && "$lock_mode" != deferred ]]; then
-      echo "startup-windows is already running as PID $lock_pid; exiting."
-      exit 0
-    fi
-    [[ "$lock_waiting" == true ]] || echo "Waiting for startup-windows (PID $lock_pid) to finish..."
-    lock_waiting=true
-    missing_pid_checks=0
-    sleep 1
-    continue
+    echo "startup-windows is already running as PID $lock_pid; exiting."
+    exit 0
   fi
   # The owner writes its pid just after taking the lock; give it a moment
   # before treating a lock without one as abandoned.
@@ -176,20 +100,10 @@ until [[ "$lock_held" == true ]] || mkdir "$STARTUP_LOCK_DIR" 2>/dev/null; do
   fi
   missing_pid_checks=0
 done
-# Mode first: a run that finds the pid reads the mode next.
-echo "$STARTUP_MODE" > "$STARTUP_LOCK_DIR/mode"
 echo "$$" > "$STARTUP_LOCK_DIR/pid"
-# Kept across runs: a window keeps its id and origin for its life, so the same
-# set of the browser's windows needs no new listing (t3_windows). A run that
-# finds no window for an origin lists again once (T3_WINDOWS_LISTED) before
-# opening one: a listing taken while a page loaded can miss it.
-T3_WINDOWS_CACHE="$HOME/.local/state/startup-windows-t3-windows"
-T3_WINDOWS_LISTED="$STARTUP_LOCK_DIR/t3-windows-listed"
-T3_TOKENLESS_HOSTS="$STARTUP_LOCK_DIR/t3-tokenless-hosts"
 # The workspace table (bin-macos/workspaces) is the same all run, takes a fraction
 # of a second to compute, and is read for nearly every row: computed once, kept
 # in a file because its readers run in command substitutions.
-T3_ENV_IDS="$STARTUP_LOCK_DIR/t3-environment-ids"
 WORKSPACES_JSON_CACHE="$STARTUP_LOCK_DIR/workspaces.json"
 # Metamate's sessions, listed once a run, by the first metamate row that opens a
 # window (metamate_sessions).
@@ -202,11 +116,8 @@ workspaces() {
   fi
   cat "$WORKSPACES_JSON_CACHE"
 }
-# The pending list is saved before the lock goes, so a --deferred run queued on
-# the lock reads all of it.
 cleanup_startup_lock() {
-  save_pending_rows || true
-  rm -f "$STARTUP_LOCK_DIR/pid" "$STARTUP_LOCK_DIR/mode" "$STARTUP_LOCK_DIR/t3-client-settings.log" "$T3_WINDOWS_LISTED" "$T3_TOKENLESS_HOSTS" "$T3_ENV_IDS" "$WORKSPACES_JSON_CACHE" "$METAMATE_SESSIONS_CACHE"
+  rm -f "$STARTUP_LOCK_DIR/pid" "$WORKSPACES_JSON_CACHE" "$METAMATE_SESSIONS_CACHE"
   rmdir "$STARTUP_LOCK_DIR" 2>/dev/null || true
 }
 trap cleanup_startup_lock EXIT
@@ -218,32 +129,19 @@ trap 'exit 143' TERM
 #   ghostty:  ws|ghostty|title|title_match|workdir|command
 #   cmux:     ws|cmux|title|title_match
 #   chrome:   ws|chrome|title
-#   omnigent: ws|omnigent|title[|table_ws]
-#   t3:       ws|t3|title[|table_ws]   (a window on its host's T3 Code server, the Mac's for a local workspace, from bin-macos/workspaces)
-#   app:      ws|app|title|app_name   (an app's windows, launched if it is not running; e.g. Todoist)
 #   metamate: ws|metamate|title   (a standalone Chrome window on Metamate: the workspace's newest session
 #             on its host and checkout, from agentcloudctl, else the inbox; one already on ws is kept)
 # title_match is a regex used to find existing windows in AeroSpace.
-# ws is the AeroSpace workspace to place the window in. table_ws is the
-# bin-macos/workspaces row whose origin and T3 Code project the window takes,
-# when that is not ws (default: ws).
+# ws is the AeroSpace workspace to place the window in.
 # Multiple entries can share a workspace (accordion layout toggles between them).
 # Stray windows are swept to workspace "Z".
-# Workspace 1's Neovim listens on a socket of its own, which
-# t3code/editor-bin/code opens T3 Code's "Open in" targets in on this Mac.
 WORKSPACES=(
   "1|ghostty|Local MacOS|^Local MacOS$|~|while true; do rm -f ~/.local/state/nvim-local-macos.sock; nvim --listen ~/.local/state/nvim-local-macos.sock --cmd 'set title titlestring=Local\\ MacOS'; sleep 0.5; done"
   "1|chrome|Chrome: ws1"
   "1|metamate|Metamate: ws1"
-  "9|omnigent|Omnigent: ws1|1"
-  "9|t3|T3: ws1|1"
-  "9|app|Todoist|Todoist"
   # --range: the hubs' fixed local port blocks in bin-macos/nvs-open.
   "T|ghostty|FTW: tunnels|FTW.*tunnels|~|nvs-tunnels devvm36111.ftw0.facebook.com --range 31000 FTW-checkout1:~/checkout1 FTW-checkout2:~/checkout2 FTW-checkout3:~/checkout3"
   "T|ghostty|CCO: tunnels|CCO.*tunnels|~|nvs-tunnels devvm20365.cco0.facebook.com --range 30000 CCO-checkout1:~/checkout1 CCO-checkout2:~/checkout2 CCO-checkout3:~/checkout3 CCO-checkout4:~/checkout4"
-  # No "Omnigent: tunnel" entry: mac_proxy is owned by the launchd job
-  # com.mkarrmann.omnigent-tunnel so that a kill self-heals in seconds.
-  # retire_omnigent_tunnel_window below closes any window left from before.
   "2|ghostty|CCO: checkout1|CCO.*checkout1\\b|~|nvs CCO-checkout1"
   "2|chrome|Chrome: ws2"
   "2|metamate|Metamate: ws2"
@@ -267,22 +165,6 @@ WORKSPACES=(
   "8|metamate|Metamate: ws8"
 )
 
-# STARTUP_T3_WINDOWS=0 drops the T3 Code rows and the tunnel checks they need
-# (the T3 Code forward, pairing-token minting). With the windows on, each
-# tunnel also mints their pairing tokens.
-STARTUP_T3_WINDOWS="${STARTUP_T3_WINDOWS:-1}"
-enabled_workspaces=()
-for entry in "${WORKSPACES[@]}"; do
-  if [[ "$STARTUP_T3_WINDOWS" != 1 ]]; then
-    [[ "$entry" == *"|t3|"* ]] || enabled_workspaces+=("$entry")
-  elif [[ "$entry" =~ ^([^|]*\|ghostty\|[^|]*\|[^|]*\|[^|]*\|nvs-tunnels\ [^ ]+)(.*)$ ]]; then
-    enabled_workspaces+=("${BASH_REMATCH[1]} --t3-pairing${BASH_REMATCH[2]}")
-  else
-    enabled_workspaces+=("$entry")
-  fi
-done
-WORKSPACES=("${enabled_workspaces[@]}")
-
 SWEEP_WORKSPACE="Z"
 
 CHROME_APP="Google Chrome"
@@ -299,85 +181,6 @@ CHROME_INVALID_TITLE_PATTERN="^Who.s using Chrome\\?$"
 claimed_chrome_ids=""
 chrome_restore_settled=false
 
-# Omnigent window titles are conversation names, so they carry no stable
-# workspace identity. Claim windows by ID like Chrome rather than by title.
-#
-# The updater overlay is the one window that must be matched by title. Since
-# desktop 0.10.0 every shell window gets a 344x1 transparent child window titled
-# "Omnigent Update" (electron/src/update_overlay.js), deliberately kept shown
-# even when the card is empty so its ResizeObserver stays alive. Overlays are
-# created one window id after their parent, so ascending-id slot filling handed
-# every second workspace an invisible 1px window instead of a chat window — and
-# a workspace whose Omnigent slot is an overlay cannot be laid out at all.
-#
-# Getting them off the managed workspaces is arrange-workspaces' job
-# (NON_LAYOUT_TITLE_PATTERN); an overlay does not follow its parent across
-# workspaces, so nothing here can keep one next to the window it belongs to.
-# Each workspace's T3 Code window is an app window of T3_BROWSER, a
-# Chromium of its own so that Chrome's reserved shortcuts (Cmd+N, Cmd+T, Cmd+W...)
-# can be moved off T3 Code's (bin-macos/t3-browser-shortcuts) without taking them
-# from your browsing, on the workspace's own origin, served by its host's one T3 Code server (a
-# devserver's t3@checkouts, whose projects are every checkout there; the Mac's
-# t3@local, whose project is ~/dotfiles, for workspace 1), and linked to every
-# other one, so each window lists, searches and starts threads on all of them; a window this script opens starts its new
-# threads in its own checkout (t3-window-scope). Titles cannot tell these windows apart (they share one,
-# or show an error page's host before the tunnel is up), so the origin a window
-# is on, which t3-window-scope --list-windows reads through AppleScript,
-# identifies its workspace. That needs View > Developer > Allow JavaScript from
-# Apple Events on in T3_BROWSER. What this script knows of each window's
-# servers is kept in T3_STATE_DIR/<origin's first label>, per browser: another
-# browser's windows have none of its cookies or saved connections.
-# It is Brave rather than another Chrome channel: Meta's cloud policy for every
-# Chrome channel sets DefaultBrowserSettingEnabled, which makes a Chrome that is
-# not the default ask macOS for it at each start, past any flag.
-# T3_BROWSER="Google Chrome" puts them back in your own Chrome.
-T3_BROWSER="${T3_BROWSER:-Brave Browser}"
-# Not exported: the terminals this script opens would hand it to every shell
-# they start, where it outlives a change of this default. The helpers that read
-# it get it here. It was once exported as T3_BROWSER_APP (Google Chrome Beta),
-# which a Ghostty started by such a run still hands its shells, so that name
-# means nothing now.
-t3-window-scope() { T3_BROWSER="$T3_BROWSER" command t3-window-scope "$@"; }
-t3-client-settings() { T3_BROWSER="$T3_BROWSER" command t3-client-settings "$@"; }
-T3_BROWSER_PROFILE="Default"
-T3_STATE_DIR="$HOME/.local/state/t3-windows/${T3_BROWSER// /-}"
-t3_browser_missing_warned=false
-# Each window used to be its own Chrome instance on a data directory here. They
-# share Chrome's bundle id, so macOS handed Chrome launches, links and the Dock
-# to one of them when your own Chrome was not running; any still running are
-# quit (retire_t3_profile_chromes).
-# TODO: drop once no Mac has them, along with the directory itself.
-T3_LEGACY_CHROME_DATA_ROOT="$HOME/.t3-workspace-chrome"
-# Pairing tokens bin-macos/nvs-tunnels pools from each devserver's session, a
-# file each in HOST/. A window this script creates opens on /pair with one of
-# its own host's, and links each other host's server with one of that host's.
-# A window on a new origin waits up to T3_PAIRING_TOKEN_WAIT seconds for each; one
-# on an origin that has paired before takes one only when one is there. Tokens last 12 hours,
-# so older files are dropped.
-T3_PAIRING_DIR="${T3_PAIRING_DIR:-$HOME/.local/state/t3-pairing}"
-T3_PAIRING_TOKEN_WAIT="${T3_PAIRING_TOKEN_WAIT:-30}"
-T3_PAIRING_TOKEN_MAX_AGE_MIN=660
-T3_PAIRING_FILL_SECONDS=20
-# A devserver's server answers only once its tunnel is through Duo, which you
-# approve whenever you get to it: this run never waits on it, opens that host's
-# windows on Chrome's error page, and leaves loading them to the --deferred run
-# its nvs-tunnels starts on connecting.
-# The Mac's own server gets a moment to come up at login.
-T3_SERVER_WAIT="${T3_SERVER_WAIT:-0}"
-T3_LOCAL_SERVER_WAIT="${T3_LOCAL_SERVER_WAIT:-15}"
-t3_waited_hosts=""
-t3_unreachable_hosts=""
-T3_TITLE_PATTERN="^T3 Code"
-# What AeroSpace shows as a T3 Code window's title: T3 Code's own, or the host on
-# an error page. Keeps a T3 Code window out of the Chrome slots even when the
-# origin listing missed it.
-T3_ANY_TITLE_PATTERN='^T3 Code|\.t3\.localhost'
-
-OMNIGENT_APP="Omnigent"
-OMNIGENT_INVALID_TITLE_PATTERN="^Omnigent Update$"
-claimed_omnigent_ids=""
-omnigent_restore_settled=false
-
 # Workspace 11 hosts a fixed 2x2 "dashboard" laid out by arrange-ws11. Its two
 # Chrome windows (internalfb Calendar + Slack) must be claimed BEFORE the
 # generic Chrome distribution below, or they get handed to ws 1-8 / swept to Z.
@@ -390,21 +193,6 @@ WS11_SLACK_TITLE_RE=' - Slack - '
 # windows this script picked instead of re-resolving the titles itself.
 WS11_CAL_WINDOW_ID=""
 WS11_SLACK_WINDOW_ID=""
-OMNIGENT_PORT="${OMNIGENT_PORT:-$(omnigent-server-url --port)}"
-OMNIGENT_TLS_PORT="${OMNIGENT_TLS_PORT:-$(omnigent-server-url --tls-port)}"
-OMNIGENT_PRIMARY_FQDN="${OMNIGENT_PRIMARY_FQDN:-$(omnigent-server-url --primary)}"
-OMNIGENT_STANDBY_FQDN="${OMNIGENT_STANDBY_FQDN:-$(omnigent-server-url --standby)}"
-OMNIGENT_PRIMARY_TUNNEL_PORT="${OMNIGENT_PRIMARY_TUNNEL_PORT:-$(omnigent-server-url --primary-tunnel-port)}"
-OMNIGENT_STANDBY_TUNNEL_PORT="${OMNIGENT_STANDBY_TUNNEL_PORT:-$(omnigent-server-url --standby-tunnel-port)}"
-TOPOLOGY_FILE="${OMNIGENT_TOPOLOGY_FILE:-${DOTFILES_DIR:-$HOME/dotfiles}/omnigent_config/topology.env}"
-topology_value() {
-  local value
-  value="$(sed -n "s/^$1=//p" "$TOPOLOGY_FILE" 2>/dev/null | tail -n 1)"
-  printf '%s' "${value:-$2}"
-}
-T3_PORT="${T3_PORT:-$(topology_value T3_PORT 3780)}"
-T3_PRIMARY_TUNNEL_PORT="${T3_PRIMARY_TUNNEL_PORT:-$(topology_value T3_PRIMARY_TUNNEL_PORT 13780)}"
-T3_STANDBY_TUNNEL_PORT="${T3_STANDBY_TUNNEL_PORT:-$(topology_value T3_STANDBY_TUNNEL_PORT 23780)}"
 # ─────────────────────────────────────────────────────────────────────
 
 # ── Window creation ─────────────────────────────────────────────────
@@ -435,176 +223,6 @@ create_cmux_window() {
     return 0
   fi
   open -a cmux
-}
-
-# `open -n` is a no-op for Omnigent: its Electron single-instance lock hands the
-# launch to the running app, which does not open a window for it. The New
-# Window menu item is the only window-creation entry point that does not
-# name an origin, so it is now the FALLBACK -- a window it makes lands on
-# whatever origin the app last used, which is the bug this file works around.
-# It is under File since 0.21.0 and was under Server before.
-create_omnigent_window() {
-  local menu
-  for menu in File Server; do
-    osascript \
-      -e 'tell application "System Events" to tell process "Omnigent"' \
-      -e "  click menu item \"New Window\" of menu 1 of menu bar item \"$menu\" of menu bar 1" \
-      -e 'end tell' >/dev/null 2>&1 && return 0
-  done
-  return 1
-}
-
-# Deep link that pins this workspace's Omnigent window to its own origin.
-#
-# Each workspace has a distinct hostname on the one TLS listener, so its window
-# gets its own localStorage and therefore its own memory of which host and
-# checkout the composer starts on. Without this the app's choice is app-global
-# and every window shares it. See docs/omnigent-window-location-design.md.
-#
-# The origin comes from the local workspace table, so the link never waits on
-# the hub: with the hub down (a tunnel waiting on Duo, at login) the window
-# lands on the TLS front door's self-reloading page and turns into the app once
-# the hub answers (services/omnigent-tls/Caddyfile). When the hub does answer,
-# the link also names the most recent session on that host and checkout, so the
-# window lands on the last thing worked on there; without one it opens the
-# origin's root, which the app accepts since 0.25.
-#
-# Prints the URL, or fails when the origin cannot be resolved (no table, or no
-# row for WS); the caller then falls back to an unscoped window.
-omnigent_deep_link() {
-  local ws="$1" table row kind origin fqdn workspace_filter host_id session base
-
-  command -v workspaces >/dev/null 2>&1 || return 1
-  table=$(workspaces --json 2>/dev/null) || return 1
-  row=$(jq -c --arg ws "$ws" '.workspaces[] | select(.workspace == $ws)' <<< "$table")
-  [[ -n "$row" ]] || return 1
-
-  kind=$(jq -r '.kind' <<< "$row")
-  origin=$(jq -r '.origin' <<< "$row")
-  [[ -n "$origin" && "$origin" != null ]] || return 1
-
-  session=""
-  if omnigent_hub_answers; then
-    # A devserver row is pinned to one checkout on one host; the local row is
-    # the Mac itself, where any of its own sessions is the right landing place.
-    if [[ "$kind" == devserver ]]; then
-      fqdn=$(jq -r '.host' <<< "$row")
-      workspace_filter=$(jq -r '.checkout' <<< "$row")
-    else
-      fqdn=$(hostname -f 2>/dev/null || hostname 2>/dev/null)
-      workspace_filter=""
-    fi
-    base="http://127.0.0.1:${OMNIGENT_PORT}"
-    host_id=$(curl -s --noproxy '*' -m 5 "$base/v1/hosts" 2>/dev/null \
-      | jq -r --arg fqdn "$fqdn" '.hosts[]? | select(.name == $fqdn) | .host_id' | head -1)
-    # No server-side host_id filter exists, so page a window of recent sessions
-    # and pick client-side. Archived sessions are already excluded by default.
-    if [[ -n "$host_id" ]]; then
-      session=$(curl -s --noproxy '*' -m 8 "$base/v1/sessions?limit=100" 2>/dev/null \
-        | jq -r --arg host "$host_id" --arg ws_dir "$workspace_filter" '
-            [ .data[]?
-              | select(.host_id == $host)
-              | select($ws_dir == "" or .workspace == $ws_dir)
-            ] | .[0].id // empty' | head -1)
-    fi
-  fi
-
-  printf 'omnigent://%s:%s/%s\n' "$origin" "$OMNIGENT_TLS_PORT" "${session:+c/$session}"
-}
-
-# Make every workspace origin a KNOWN server before linking to it.
-#
-# The app asks for consent the first time a link pins a new origin, and records
-# the grant by pushing the URL onto `recent_servers` -- whose own docstring says
-# a user who consented "should not have to consent again next time". That list
-# is also the UI's recents list and is capped at MAX_RECENT_SERVERS (5), so with
-# 8 workspace origins plus the saved default it cannot hold them all: the
-# earliest grants are evicted and re-prompt at the next login, forever.
-#
-# knownOrigins() re-reads settings.json on every link and applies no cap on
-# READ -- only writes truncate. So restoring the full set immediately before
-# each link is enough for every one of them to be recognised. The app is free
-# to truncate afterwards; the next call puts it back.
-#
-# HACK: this writes another application's settings file. It is contained
-# (recent_servers only, atomic replace, every other key preserved) and that
-# file is explicitly documented as tolerating hand edits (main.js:1065), but the
-# real fix is upstream -- the consent set is a trust store and should not be
-# kept in a display list with a display cap. Delete this once that lands.
-omnigent_seed_known_origins() {
-  local settings="$HOME/Library/Application Support/Omnigent/settings.json"
-  local table origins tmp
-  [[ -f "$settings" ]] || return 0
-  command -v workspaces >/dev/null 2>&1 || return 0
-  table=$(workspaces --json 2>/dev/null) || return 0
-
-  origins=$(jq -c --arg port "$OMNIGENT_TLS_PORT" \
-    '[.workspaces[].origin | "https://\(.):\($port)"]' <<< "$table") || return 0
-
-  tmp=$(mktemp "${settings}.XXXXXX") || return 0
-  if jq --argjson origins "$origins" '.recent_servers = $origins' "$settings" > "$tmp" 2>/dev/null; then
-    mv "$tmp" "$settings"
-  else
-    rm -f "$tmp"
-  fi
-}
-
-# wait_for_omnigent_link_window BEFORE_IDS BEFORE_FOCUS -- the window a deep
-# link landed on. The app raises the window already pinned to the link's origin
-# or opens a new one (`reuse-inplace` / `open-known` in deepLink.js), focused
-# either way, so the answer is the focused Omnigent window once focus moved
-# there: a window that is new, or focus that changed. Focus that stays on an
-# Omnigent window is accepted after a few seconds (the link reused the window
-# that was already focused). Fails rather than guessing: the first link to an
-# origin raises a consent dialog and opens no window until accepted.
-wait_for_omnigent_link_window() {
-  local before_ids="$1" before_focus="$2" attempt=0 focused
-  while [[ "$attempt" -lt 20 ]]; do
-    attempt=$(( attempt + 1 ))
-    sleep 0.5
-    focused=$(get_focused_window_id)
-    [[ -n "$focused" ]] && omnigent_window_ids | grep -qx "$focused" || continue
-    if ! grep -qx "$focused" <<< "$before_ids" || [[ "$focused" != "$before_focus" || "$attempt" -ge 6 ]]; then
-      echo "$focused"
-      return 0
-    fi
-  done
-  return 1
-}
-
-omnigent_app_is_running() {
-  osascript -e 'application "Omnigent" is running' 2>/dev/null | grep -q 'true'
-}
-
-ensure_omnigent_running() {
-  if ! omnigent_app_is_running; then
-    echo "[Omnigent] launching app..."
-    open -a "$OMNIGENT_APP" || return 1
-    for _ in $(seq 1 40); do
-      sleep 0.5
-      if omnigent_app_is_running; then
-        break
-      fi
-    done
-    omnigent_app_is_running || return 1
-  fi
-
-  if [[ "$omnigent_restore_settled" != true ]]; then
-    wait_for_window_settle "$OMNIGENT_APP" 2 20 || true
-    omnigent_restore_settled=true
-    SNAPSHOT=$(snapshot_windows)
-  fi
-}
-
-# Whether the hub answers through the Mac's proxy. A miss is kept for the rest
-# of the run: while a tunnel waits on Duo the proxy holds each probe for its
-# full timeout.
-omnigent_hub_down=false
-omnigent_hub_answers() {
-  [[ "$omnigent_hub_down" != true ]] || return 1
-  curl -sf -m 5 "http://127.0.0.1:${OMNIGENT_PORT}/health" >/dev/null 2>&1 && return 0
-  omnigent_hub_down=true
-  return 1
 }
 
 # ── Helpers ──────────────────────────────────────────────────────────
@@ -731,54 +349,19 @@ close_window_id() {
   return 1
 }
 
-# t3_forwards_for_host HOST -> the LOCAL:REMOTE forward nvs-tunnels makes for
-# the host's T3 Code server, when a workspace is on that host; else nothing.
-t3_forwards_for_host() {
-  local host="$1" port
-  case "$host" in
-    "$OMNIGENT_PRIMARY_FQDN") port="$T3_PRIMARY_TUNNEL_PORT" ;;
-    "$OMNIGENT_STANDBY_FQDN") port="$T3_STANDBY_TUNNEL_PORT" ;;
-    *) return 0 ;;
-  esac
-  if workspaces --json 2>/dev/null \
-      | jq -e --arg host "$host" 'any(.workspaces[]; .kind == "devserver" and .host == $host)' >/dev/null; then
-    echo "${port}:${T3_PORT}"
-  fi
-}
-
 tunnel_command_is_current() {
   local host="$1"
-  local cmds local_port expected
+  local cmds
   # We need the complete command line to inspect its tunnel flags.
   # shellcheck disable=SC2009
   cmds=$(ps -axo command | grep -F "x2ssh -et $host" | grep -v grep || true)
 
   # If the tunnel is between x2ssh attempts (Duo/reconnect), don't churn the
   # Ghostty window. We only know it is stale when a live x2ssh command lacks
-  # the candidate-specific Omnigent forward.
+  # the host's whole nvim range (nvs-tunnels --range), which bin-macos/nvs-open
+  # opens on-demand sessions through.
   [[ -z "$cmds" ]] && return 0
-
-  case "$host" in
-    "$OMNIGENT_PRIMARY_FQDN") local_port="$OMNIGENT_PRIMARY_TUNNEL_PORT" ;;
-    "$OMNIGENT_STANDBY_FQDN") local_port="$OMNIGENT_STANDBY_TUNNEL_PORT" ;;
-    *) return 0 ;;
-  esac
-  expected="${local_port}:${OMNIGENT_PORT}"
-  echo "$cmds" | grep -F -- "-t " | grep -F -- "$expected" >/dev/null || return 1
-  # And the host's whole nvim range (nvs-tunnels --range), which bin-macos/nvs-open
-  # opens on-demand sessions through: a tunnel from before it is rebuilt.
   echo "$cmds" | grep -F -- "-t " | grep -F -- ":7000-7999" >/dev/null || return 1
-  if [[ "$STARTUP_T3_WINDOWS" == 1 ]]; then
-    # Likewise the host's T3 Code forward and a session that mints a pool of
-    # T3 Code pairing tokens (nvs-tunnels' remote command), so a tunnel started
-    # before nvs-tunnels made them, with a forward per checkout from when each
-    # had a server, or minting a token per checkout, is rebuilt rather than kept.
-    expected=$(t3_forwards_for_host "$host")
-    if [[ -n "$expected" ]]; then
-      echo "$cmds" | grep -F -- "-t " | grep -F -- "$expected" >/dev/null || return 1
-      echo "$cmds" | grep -E -- "t3-pairing-tokens [0-9]+" >/dev/null || return 1
-    fi
-  fi
 
   # A failed ET registration can leave the process alive with all forward
   # ports listening but no transport to its local SSH proxy. Treat that exact
@@ -836,58 +419,6 @@ stop_tunnel_processes_for_host() {
   kill $pids 2>/dev/null || true
 }
 
-# mac_proxy is owned by the launchd job com.mkarrmann.omnigent-tunnel. Any copy
-# started some other way -- the retired workspace-T Ghostty window, or a manual
-# `omnigent-tunnel` -- is an active competitor for OMNIGENT_PORT: whichever
-# copy binds first wins and the loser spins on "address already in use"
-# indefinitely, because mac_proxy retries the bind rather than exiting. So the
-# port has to have exactly one owner, and it has to be the supervised one.
-#
-# ppid is the discriminator: launchd reparents its child to 1. Refuse to act
-# when the job is not loaded, so this never leaves the Mac with no proxy at all
-# on a machine where sync.sh has not run yet.
-#
-# omnigent-tunnel exec's into python, so the retired window's own process IS
-# mac_proxy -- killing it closes the Ghostty window with it.
-retire_unsupervised_mac_proxy() {
-  local pids
-  launchctl print "gui/$UID/com.mkarrmann.omnigent-tunnel" >/dev/null 2>&1 || {
-    echo "WARNING: com.mkarrmann.omnigent-tunnel is not loaded; leaving the unsupervised proxy alone (run $HOME/dotfiles/sync.sh)" >&2
-    return 0
-  }
-
-  # Also catches the pre-mac_proxy dedicated ET forward (`x2ssh -et ... -t
-  # 6767:6767`), which binds the same port and would deadlock the job just as
-  # effectively. macOS truncates `ps comm` to 16 characters, which for the venv
-  # interpreter is just "/Users/mkarrmann", so match structured argv fields.
-  pids=$(ps -axo pid=,ppid=,args= | awk -v port="$OMNIGENT_PORT" '
-    $3 ~ /(^|\/)python([0-9.]*)?$/ && $4 == "-m" && $5 == "omnigent_hub.mac_proxy" && $2 != 1 { print $1; next }
-    index($0, "x2ssh -et ") && index($0, "-t " port ":" port) { print $1 }
-  ') || true
-  [[ -n "$pids" ]] || return 0
-
-  echo "retiring unsupervised mac_proxy (launchd owns :${OMNIGENT_PORT} now): $(echo "$pids" | tr '\n' ' ')"
-  # pids is an intentional whitespace-delimited list produced by awk.
-  # shellcheck disable=SC2086
-  kill $pids 2>/dev/null || true
-}
-
-# Ghostty outlives the command it was given, so killing the proxy above leaves
-# an idle "Omnigent: tunnel" window behind. With the workspace-T entry gone it
-# is no longer a managed window, and the stray sweep would only relocate it to
-# Z rather than close it -- so close it here, by title, wherever it ended up.
-close_retired_omnigent_tunnel_windows() {
-  local snapshot wid
-  snapshot=$(snapshot_windows)
-  while IFS= read -r wid; do
-    [[ -n "$wid" ]] || continue
-    close_window_id "$wid" "retired Omnigent tunnel" || true
-  done < <(printf '%s' "$snapshot" | jq -r '
-    .[] | select(."app-name" == "Ghostty")
-        | select(."window-title" | test("Omnigent.*tunnel"; "i"))
-        | ."window-id"')
-}
-
 close_stale_tunnel_window_if_needed() {
   local wid="$1" title="$2" cmd="$3"
   local _nvs host _rest
@@ -920,8 +451,8 @@ window_ids_for_app() {
 # wait_for_new_window APP BEFORE_SNAPSHOT [EXCLUDE_TITLE_RE] -> new window id
 #
 # EXCLUDE_TITLE_RE drops windows that belong to APP but can never satisfy a
-# workspace slot, so a helper window created alongside the real one is not
-# mistaken for it (Omnigent's update overlay appears one id after its parent).
+# workspace slot, so another kind of window created alongside the real one is
+# not mistaken for it.
 wait_for_new_window() {
   local app_name="$1" before_snapshot="$2" exclude_title_re="${3:-}"
   local before_ids
@@ -955,14 +486,12 @@ find_valid_unclaimed_chrome_window_on_workspace() {
   local ws="$1"
   local wid
   for wid in $(aerospace list-windows --workspace "$ws" --json 2>/dev/null \
-    | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" --arg t3title "$T3_ANY_TITLE_PATTERN" --argjson t3ids "$(t3_window_ids_json)" \
+    | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" \
       --arg browser "$CHROME_BROWSER_TITLE_PATTERN" \
       '.[] | select(
         ."app-name" == $app and
         ((.["window-title"] // "") | test($invalid) | not) and
-        ((.["window-title"] // "") | test($t3title) | not) and
-        ((.["window-title"] // "") | test($browser)) and
-        (.["window-id"] | IN($t3ids[]) | not)
+        ((.["window-title"] // "") | test($browser))
       ) | .["window-id"]' | sort -n); do
     if ! chrome_id_is_claimed "$wid"; then
       echo "$wid"
@@ -975,14 +504,12 @@ find_valid_unclaimed_chrome_window_on_workspace() {
 find_valid_unclaimed_chrome_window() {
   local wid
   for wid in $(aerospace list-windows --all --json 2>/dev/null \
-    | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" --arg t3title "$T3_ANY_TITLE_PATTERN" --argjson t3ids "$(t3_window_ids_json)" \
+    | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" \
       --arg browser "$CHROME_BROWSER_TITLE_PATTERN" \
       '.[] | select(
         ."app-name" == $app and
         ((.["window-title"] // "") | test($invalid) | not) and
-        ((.["window-title"] // "") | test($t3title) | not) and
-        ((.["window-title"] // "") | test($browser)) and
-        (.["window-id"] | IN($t3ids[]) | not)
+        ((.["window-title"] // "") | test($browser))
       ) | .["window-id"]' | sort -n); do
     if ! chrome_id_is_claimed "$wid"; then
       echo "$wid"
@@ -995,517 +522,29 @@ find_valid_unclaimed_chrome_window() {
 workspace_has_claimed_chrome_window() {
   local ws="$1" wid
   for wid in $(aerospace list-windows --workspace "$ws" --json 2>/dev/null \
-    | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" --arg t3title "$T3_ANY_TITLE_PATTERN" --argjson t3ids "$(t3_window_ids_json)" \
+    | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" \
       --arg browser "$CHROME_BROWSER_TITLE_PATTERN" \
       '.[] | select(
         ."app-name" == $app and
         ((.["window-title"] // "") | test($invalid) | not) and
-        ((.["window-title"] // "") | test($t3title) | not) and
-        ((.["window-title"] // "") | test($browser)) and
-        (.["window-id"] | IN($t3ids[]) | not)
+        ((.["window-title"] // "") | test($browser))
       ) | .["window-id"]'); do
     chrome_id_is_claimed "$wid" && return 0
   done
   return 1
 }
 
-omnigent_id_is_claimed() {
-  local wid="$1"
-  [[ -n "$claimed_omnigent_ids" ]] && echo "$claimed_omnigent_ids" | grep -qx "$wid"
-}
-
-claim_omnigent_window() {
-  local wid="$1"
-  omnigent_id_is_claimed "$wid" || claimed_omnigent_ids="${claimed_omnigent_ids}${claimed_omnigent_ids:+$'\n'}${wid}"
-}
-
-omnigent_window_ids() {
-  local ws="${1:-}"
-  if [[ -n "$ws" ]]; then
-    aerospace list-windows --workspace "$ws" --json 2>/dev/null
-  else
-    aerospace list-windows --all --json 2>/dev/null
-  fi | jq -r --arg app "$OMNIGENT_APP" --arg invalid "$OMNIGENT_INVALID_TITLE_PATTERN" \
-    '.[] | select(
-      ."app-name" == $app and
-      ((.["window-title"] // "") | test($invalid) | not)
-    ) | .["window-id"]' | sort -n
-}
-
-find_unclaimed_omnigent_window() {
-  local ws="${1:-}" wid
-  for wid in $(omnigent_window_ids "$ws"); do
-    if ! omnigent_id_is_claimed "$wid"; then
-      echo "$wid"
-      return 0
-    fi
-  done
-  return 1
-}
-
-workspace_has_claimed_omnigent_window() {
-  local ws="$1" wid
-  for wid in $(omnigent_window_ids "$ws"); do
-    omnigent_id_is_claimed "$wid" && return 0
-  done
-  return 1
-}
-
-# T3 Code servers by host: a devserver's FQDN, or this for the Mac's own server
-# (t3@local, launchd/com.mkarrmann.t3-local.plist), which mints its tokens here.
-T3_LOCAL_HOST="local"
-
-# t3_workspace_window WS -> "STATE_DIR<TAB>URL<TAB>HOST<TAB>PROJECT" for the
-# workspace's T3 Code window: PROJECT is ~/checkoutN on a devserver (its home is
-# not known here), an absolute path on the Mac.
-t3_workspace_window() {
-  local ws="$1" row url origin
-  row=$(workspaces --json 2>/dev/null | jq -r --arg ws "$ws" --arg local "$T3_LOCAL_HOST" '
-    .workspaces[] | select(.workspace == $ws and (.t3Url // "") != "")
-    | [.t3Url, (.host // $local), .t3Project] | @tsv') || return 1
-  [[ -n "$row" ]] || return 1
-  url="${row%%$'\t'*}"
-  origin="${url#http://}"
-  origin="${origin%%:*}"
-  printf '%s/%s\t%s\n' "$T3_STATE_DIR" "${origin%.t3.localhost}" "$row"
-}
-
-# t3_links WS -> "HOST<TAB>URL<TAB>LABEL" for each other T3 Code server, which
-# workspace WS's window links: its port here (a devserver's tunnel forward, the
-# Mac's own server), and a label (the prefix a devserver's nvs sessions share,
-# CCO or FTW; Mac).
-t3_links() {
-  workspaces --json 2>/dev/null | jq -r --arg ws "$1" --arg local "$T3_LOCAL_HOST" '
-    [.workspaces[] | select((.t3Url // "") != "") | .host //= $local] as $rows
-    | ($rows[] | select(.workspace == $ws) | .host) as $own
-    | [$rows[] | select(.host != $own)] | group_by(.host)[] | first
-    | [.host, ("http://127.0.0.1:" + (.t3Url | capture(":(?<port>[0-9]+)/").port)),
-       (if .host == $local then "Mac" else (.nvsSession | split("-") | first) end)]
-    | @tsv'
-}
-
-# t3_wait_for_server HOST URL — before the first window or link for a host,
-# check that its server answers at URL, waiting up to T3_SERVER_WAIT seconds
-# for a devserver's (T3_LOCAL_SERVER_WAIT for the Mac's). A window opened
-# earlier lands on an error page that never retries. Fails when it does not
-# answer, saying so once per host: for the Mac's server as a warning (counted in
-# $failures), for a devserver's as the wait on its tunnel it is.
-t3_wait_for_server() {
-  local host="$1" url="$2" port deadline wait="$T3_SERVER_WAIT"
-  [[ " $t3_unreachable_hosts " != *" $host "* ]] || return 1
-  [[ " $t3_waited_hosts " != *" $host "* ]] || return 0
-  [[ "$host" != "$T3_LOCAL_HOST" ]] || wait="$T3_LOCAL_SERVER_WAIT"
-  port="${url##*:}"
-  port="${port%%/*}"
-  deadline=$((SECONDS + wait))
-  until curl -s --noproxy '*' -o /dev/null -m 2 "http://127.0.0.1:$port/"; do
-    if (( SECONDS >= deadline )); then
-      if [[ "$host" == "$T3_LOCAL_HOST" ]]; then
-        echo "WARNING: [T3] $host's T3 Code server is not answering; skipping its windows" >&2
-        ((failures++)) || true
-      else
-        echo "[T3] $host's T3 Code server is not answering yet; its windows wait for its tunnel"
-      fi
-      t3_unreachable_hosts+=" $host"
-      return 1
-    fi
-    sleep 0.5
-  done
-  t3_waited_hosts+=" $host"
-}
-
-# t3_url_port URL -> its port.
-t3_url_port() {
-  local port="${1##*:}"
-  printf '%s' "${port%%/*}"
-}
-
-# t3_environment_id URL -> the environment id of the T3 Code server at URL. Each
-# window asks about each server, so the answers are kept for the run in
-# T3_ENV_IDS, a file: callers run in command substitutions.
-t3_environment_id() {
-  local id
-  id=$(awk -v url="$1" '$1 == url { print $2; exit }' "$T3_ENV_IDS" 2>/dev/null || true)
-  if [[ -z "$id" ]]; then
-    id=$(curl -s --noproxy '*' -m 5 "$1/.well-known/t3/environment" 2>/dev/null | jq -r '.environmentId // empty' 2>/dev/null || true)
-    [[ -z "$id" ]] || printf '%s %s\n' "$1" "$id" >> "$T3_ENV_IDS"
-  fi
-  [[ -z "$id" ]] || printf '%s\n' "$id"
-}
-
-# t3_take_pairing_token DEVSERVER [WAIT] -> a token from that devserver's pool,
-# removed so it is used once, waiting up to WAIT seconds for nvs-tunnels to pool
-# one; nothing when none comes. A pool fills only while its tunnel's session
-# mints, a token every second or two after it connects: a used token moves to
-# .used/, keeping its arrival time, so a pool whose last token came more than
-# T3_PAIRING_FILL_SECONDS ago is done filling and is not waited on. Nor is a
-# devserver whose wait already came up empty this run (T3_TOKENLESS_HOSTS, a
-# file: callers run in command substitutions); its next connect starts a run.
-t3_take_pairing_token() {
-  local dir="$T3_PAIRING_DIR/$1" wait="${2:-0}" deadline file token
-  ! grep -qxF "$1" "$T3_TOKENLESS_HOSTS" 2>/dev/null || wait=0
-  deadline=$((SECONDS + wait))
-  if [[ "$1" == "$T3_LOCAL_HOST" ]]; then
-    # The Mac's own server mints one on the spot.
-    T3CODE_HOME="$HOME/.t3-workspaces/local" "${T3_BIN:-$HOME/.local/bin/t3}" pair --ttl 5m --label startup-windows 2>/dev/null \
-      | sed -n 's/^Token: //p' | tr -d '\r' || true
-    return 0
-  fi
-  while true; do
-    find "$dir" -maxdepth 1 -type f -mmin "+$T3_PAIRING_TOKEN_MAX_AGE_MIN" -delete 2>/dev/null || true
-    file=$(find "$dir" -maxdepth 1 -type f 2>/dev/null | head -n 1 || true)
-    if [[ -n "$file" ]]; then
-      token=$(head -n 1 "$file")
-      { mkdir -p "$dir/.used" && mv "$file" "$dir/.used/"; } 2>/dev/null || rm -f "$file"
-      if [[ -n "$token" ]]; then
-        printf '%s\n' "$token"
-        return 0
-      fi
-      continue
-    fi
-    if [[ -d "$dir" && -z "$(find "$dir" -type f -mtime "-${T3_PAIRING_FILL_SECONDS}s" 2>/dev/null | head -n 1)" ]]; then
-      return 0
-    fi
-    if (( SECONDS >= deadline )); then
-      (( wait == 0 )) || echo "$1" >> "$T3_TOKENLESS_HOSTS"
-      return 0
-    fi
-    sleep 0.5
-  done
-}
-
-# t3_window_title WINDOW_ID -> its title.
-t3_window_title() {
-  aerospace list-windows --all --json --format '%{window-id}%{window-title}' 2>/dev/null \
-    | jq -r --argjson wid "$1" '.[] | select(.["window-id"] == $wid) | .["window-title"] // empty'
-}
-
-# t3_windows -> "WINDOW_ID ORIGIN" for each T3 Code window in T3_BROWSER.
-# Listing tags window titles for a moment, so it is redone only when the set of
-# the browser's windows changed since the last listing, which T3_WINDOWS_CACHE keeps
-# (first line) with its result: callers run in command substitutions, whose
-# variables die with them.
-t3_windows() {
-  local key list
-  key="$T3_BROWSER $(aerospace list-windows --all --json 2>/dev/null \
-    | jq -c --arg app "$T3_BROWSER" '[.[] | select(."app-name" == $app) | .["window-id"]] | sort')" || key=""
-  if [[ ! -e "$T3_WINDOWS_CACHE" || "$(head -n 1 "$T3_WINDOWS_CACHE")" != "$key" ]]; then
-    : > "$T3_WINDOWS_LISTED"
-    if ! list=$(t3-window-scope --list-windows 2>/dev/null); then
-      rm -f "$T3_WINDOWS_CACHE"
-      return 0
-    fi
-    printf '%s\n%s' "$key" "${list:+$list$'\n'}" > "$T3_WINDOWS_CACHE"
-  fi
-  tail -n +2 "$T3_WINDOWS_CACHE"
-}
-
-# t3_window_ids_json -> JSON array of the ids of every T3 Code window.
-t3_window_ids_json() {
-  t3_windows | awk '{ print $1 }' | jq -s -c '.'
-}
-
-# t3_window_id_for_origin ORIGIN -> the lowest id of a T3 Code window on ORIGIN.
-t3_window_id_for_origin() {
-  t3_windows | awk -v o="$1" '$2 == o { print $1 }' | sort -n | head -n 1
-}
-
-# retire_t3_profile_chromes -- quit the Chrome instances T3 Code windows used to
-# run in (T3_LEGACY_CHROME_DATA_ROOT), waiting up to 10s for them to go.
-retire_t3_profile_chromes() {
-  local pids
-  pids=$(ps -axo pid=,command= 2>/dev/null \
-    | awk -v root="--user-data-dir=$T3_LEGACY_CHROME_DATA_ROOT/" 'index($0, root) && !/--type=/ { print $1 }') || pids=""
-  [[ -n "$pids" ]] || return 0
-  echo "[T3] quitting the Chrome instances of the old per-workspace T3 Code profiles..."
-  # shellcheck disable=SC2086
-  kill -TERM $pids 2>/dev/null || true
-  local pid alive
-  for _ in $(seq 1 20); do
-    alive=""
-    for pid in $pids; do
-      ! kill -0 "$pid" 2>/dev/null || alive+=" $pid"
-    done
-    [[ -n "$alive" ]] || return 0
-    sleep 0.5
-  done
-  echo "WARNING: [T3] an old T3 Code Chrome instance is still running (pids:$alive)" >&2
-}
-
-# A window's state directory records the T3 Code servers its origin is set up
-# with as files named by their environment ids in STATE/$T3_SERVERS_DIR: its own
-# host's once a window on it was paired and scoped, each other host's once linked. A server whose
-# state was reset has a new id, and so does a server of an earlier design (a
-# server per checkout, on another port, whose session cookie this origin does
-# not get), so neither counts.
-T3_SERVERS_DIR=".t3-servers"
-
-# t3_browser_installed -- whether T3_BROWSER is where t3-window-scope looks for it.
-t3_browser_installed() {
-  [[ -d "/Applications/$T3_BROWSER.app" ]]
-}
-
-# t3_set_up STATE ENVIRONMENT_ID -> whether STATE's origin is set up with that server.
-t3_set_up() {
-  [[ -n "$2" && -e "$1/$T3_SERVERS_DIR/$2" ]]
-}
-
-# t3_mark_set_up STATE ENVIRONMENT_ID...
-t3_mark_set_up() {
-  local state="$1" env
-  shift
-  mkdir -p "$state/$T3_SERVERS_DIR"
-  for env; do
-    : > "$state/$T3_SERVERS_DIR/$env"
-  done
-}
-
-# t3_collect_links WS STATE TITLE -- each other devserver's server the window
-# has not linked yet, with a token of its own, in T3_LINK_ARGS (t3-window-scope's
-# --link arguments), T3_LINK_TOKENS and T3_LINK_ENVS.
-t3_collect_links() {
-  local ws="$1" state="$2" title="$3" link_host link_url link_label link_env link_token
-  T3_LINK_ARGS=() T3_LINK_TOKENS=() T3_LINK_ENVS=()
-  while IFS=$'\t' read -r link_host link_url link_label; do
-    [[ -n "$link_host" ]] || continue
-    t3_wait_for_server "$link_host" "$link_url" || continue
-    link_env=$(t3_environment_id "$link_url")
-    if [[ -z "$link_env" ]]; then
-      echo "WARNING: [$title] $link_host's T3 Code server did not say which it is; not linked" >&2
-      ((failures++)) || true
-      continue
-    fi
-    ! t3_set_up "$state" "$link_env" || continue
-    link_token=$(t3_take_pairing_token "$link_host" "$T3_PAIRING_TOKEN_WAIT")
-    if [[ -z "$link_token" ]]; then
-      echo "WARNING: [$title] no pairing token from $link_host; its threads are not listed here" >&2
-      t3_token_warnings+=("WARNING: [$title] no pairing token from $link_host; its threads are not listed here")
-      ((failures++)) || true
-      continue
-    fi
-    T3_LINK_ARGS+=(--link "$link_url" "$link_label")
-    T3_LINK_TOKENS+=("$link_token")
-    T3_LINK_ENVS+=("$link_env")
-  done < <(t3_links "$ws")
-}
-
-# reconcile_t3_window WS TITLE [TABLE_WS] -- find or open workspace TABLE_WS's
-# (default WS) T3 Code window and move it to WS. A window found keeps its page
-# and project unless it never loaded or was never set up with its server; a
-# window this opens, or loads paired, starts its new threads in the workspace's
-# checkout. Problems count in $failures.
-reconcile_t3_window() {
-  local ws="$1" title="$2" table_ws="${3:-$1}" row state url origin host workdir window_id token open_url needs_scope=false
-  local fresh=false wait scope_rc own_env="" loaded
-  if ! t3_browser_installed; then
-    if [[ "$t3_browser_missing_warned" != true ]]; then
-      echo "WARNING: T3 Code windows need $T3_BROWSER, which is not installed:" >&2
-      echo "         brew install --cask brave-browser (or set T3_BROWSER)" >&2
-      ((failures++)) || true
-      t3_browser_missing_warned=true
-    fi
-    return 0
-  fi
-  row=$(t3_workspace_window "$table_ws") || row=""
-  if [[ -z "$row" ]]; then
-    echo "WARNING: [$title] workspace $table_ws has no T3 Code server; skipping" >&2
-    ((failures++)) || true
-    return 0
-  fi
-  IFS=$'\t' read -r state url host workdir <<< "$row"
-  origin="${url%/}"
-  window_id=$(t3_window_id_for_origin "$origin") || window_id=""
-  if [[ -z "$window_id" && ! -e "$T3_WINDOWS_LISTED" ]]; then
-    rm -f "$T3_WINDOWS_CACHE"
-    window_id=$(t3_window_id_for_origin "$origin") || window_id=""
-  fi
-  if t3_wait_for_server "$host" "$url"; then
-    own_env=$(t3_environment_id "http://127.0.0.1:$(t3_url_port "$url")")
-    if [[ -z "$own_env" ]]; then
-      echo "WARNING: [$title] $host's T3 Code server answers but did not say which it is; its window is not opened, paired or scoped" >&2
-      ((failures++)) || true
-    fi
-  fi
-  if [[ -n "$window_id" ]]; then
-    echo "[$title] assigning T3 Code window $window_id to workspace $ws..."
-    # Once its server answers, a window on Chrome's error page (opened before
-    # its tunnel was up, below) or whose origin is not set up with that server
-    # (a run that failed to pair or scope it, an origin paired with an earlier
-    # server) loads again where it is, paired if it is not set up: a new window
-    # would take focus and change its workspace's layout.
-    if [[ -n "$own_env" ]] && ! t3_set_up "$state" "$own_env"; then
-      echo "[$title] loading window $window_id again, paired with $host's T3 Code server..."
-      token=$(t3_take_pairing_token "$host" "$T3_PAIRING_TOKEN_WAIT")
-      if printf '%s\n' "$token" | t3-window-scope @chrome "$origin" --reload; then
-        needs_scope=true
-      else
-        echo "WARNING: [$title] could not load window $window_id again, paired (see above)" >&2
-        ((failures++)) || true
-      fi
-    elif [[ -n "$own_env" ]]; then
-      loaded=true
-      if ! [[ "$(t3_window_title "$window_id")" =~ $T3_TITLE_PATTERN ]]; then
-        echo "[$title] loading window $window_id again, now that $host's T3 Code server answers..."
-        printf '\n' | t3-window-scope @chrome "$origin" --reload || {
-          echo "WARNING: [$title] could not load window $window_id again (see above)" >&2
-          ((failures++)) || true
-          loaded=false
-        }
-      fi
-      # Link servers it has not listed yet (the other host was down when it was
-      # set up, or a server's state was reset) in place, leaving its project.
-      if [[ "$loaded" == true ]]; then
-        t3_collect_links "$table_ws" "$state" "$title"
-        if [[ ${#T3_LINK_TOKENS[@]} -gt 0 ]]; then
-          if printf '%s\n' "${T3_LINK_TOKENS[@]}" \
-              | t3-window-scope @chrome "$origin" --link-only "${T3_LINK_ARGS[@]}"; then
-            t3_mark_set_up "$state" "${T3_LINK_ENVS[@]}"
-          else
-            echo "WARNING: [$title] could not link every other devserver's T3 Code server into window $window_id (see above)" >&2
-            ((failures++)) || true
-          fi
-        fi
-      fi
-    fi
-  else
-    # A devserver's server not answering is its tunnel waiting on Duo: its
-    # window opens anyway, on Chrome's error page, so its workspace is laid out
-    # once, and loads where it is once the server answers (above). The Mac's
-    # own not answering, or a server that answers without saying which it is,
-    # is a failure reported above, which no tunnel connecting would fix.
-    if [[ -z "$own_env" ]] && [[ "$host" == "$T3_LOCAL_HOST" || " $t3_unreachable_hosts " != *" $host "* ]]; then
-      return 0
-    fi
-    token=""
-    if [[ -n "$own_env" ]]; then
-      echo "[$title] opening $url on workspace $ws..."
-      # An origin set up with this server keeps its session cookie, so only one
-      # that is not waits for a token.
-      t3_set_up "$state" "$own_env" || fresh=true
-      wait=0
-      [[ "$fresh" == false ]] || wait="$T3_PAIRING_TOKEN_WAIT"
-      token=$(t3_take_pairing_token "$host" "$wait")
-    else
-      echo "[$title] opening $url on workspace $ws, to load once $host's T3 Code server answers..."
-    fi
-    open_url="$url${token:+pair#token=$token}"
-    # -n: a launch the browser's own singleton hands to its running instance, or
-    # that starts it, rather than one LaunchServices may route elsewhere. The
-    # first-run flags keep a first launch from adding welcome windows or asking
-    # to be the default browser.
-    open -na "$T3_BROWSER" --args --profile-directory="$T3_BROWSER_PROFILE" \
-      --no-first-run --no-default-browser-check \
-      --app="$open_url" 2>/dev/null || {
-      echo "WARNING: [$title] creation failed, skipping" >&2
-      ((failures++)) || true
-      return 0
-    }
-    for _ in $(seq 1 40); do
-      sleep 0.5
-      # A listing taken while the page was still loading can miss it, and the
-      # set of Chrome windows it is cached by does not change again.
-      rm -f "$T3_WINDOWS_CACHE"
-      window_id=$(t3_window_id_for_origin "$origin") || window_id=""
-      [[ -n "$window_id" ]] && break
-    done
-    [[ -z "$window_id" || -z "$own_env" ]] || needs_scope=true
-  fi
-  if [[ -z "$window_id" ]]; then
-    echo "WARNING: [$title] could not find its T3 Code window (is Allow JavaScript from Apple Events" >&2
-    echo "         on in $T3_BROWSER? see t3-window-scope --list-windows)" >&2
-    ((failures++)) || true
-  else
-    aerospace move-node-to-workspace --window-id "$window_id" "$ws" 2>/dev/null || true
-  fi
-  if [[ "$needs_scope" == true ]]; then
-    echo "[$title] starting window $window_id's new threads in $workdir..."
-    t3_collect_links "$table_ws" "$state" "$title"
-    scope_rc=0
-    { [[ ${#T3_LINK_TOKENS[@]} -eq 0 ]] || printf '%s\n' "${T3_LINK_TOKENS[@]}"; } \
-      | t3-window-scope @chrome "$origin" "$workdir" ${T3_LINK_ARGS[@]+"${T3_LINK_ARGS[@]}"} || scope_rc=$?
-    if [[ "$scope_rc" -eq 0 ]]; then
-      t3_mark_set_up "$state" "$own_env" ${T3_LINK_ENVS[@]+"${T3_LINK_ENVS[@]}"}
-    else
-      echo "WARNING: [$title] could not start window $window_id's new threads in $workdir," >&2
-      echo "         or link every other devserver's T3 Code server (see above)" >&2
-      ((failures++)) || true
-    fi
-  fi
-  SNAPSHOT=$(snapshot_windows)
-}
-
-# t3_row_waits_on_tunnel WS -- whether workspace WS's T3 Code window is missing,
-# or missing a link, only because a devserver it uses (its own, or one it links)
-# did not answer this run: what a tunnel coming up finishes.
-t3_row_waits_on_tunnel() {
-  local row host
-  row=$(t3_workspace_window "$1") || return 1
-  IFS=$'\t' read -r _ _ host _ <<< "$row"
-  for host in "$host" $(t3_links "$1" | cut -f1); do
-    [[ "$host" != "$T3_LOCAL_HOST" && " $t3_unreachable_hosts " == *" $host "* ]] && return 0
-  done
-  return 1
-}
-
-# app_row_apps WS -> the app of each app row on WS, one a line.
-app_row_apps() {
-  local entry ws type rest
-  for entry in "${WORKSPACES[@]}"; do
-    IFS='|' read -r ws type _ rest <<< "$entry"
-    [[ "$type" == app && "$ws" == "$1" ]] && echo "$rest"
-  done
-  return 0
-}
-
-# app_window_ids APP -> ids of APP's windows, on any workspace.
-app_window_ids() {
-  aerospace list-windows --all --json 2>/dev/null \
-    | jq -r --arg app "$1" '.[] | select(."app-name" == $app) | .["window-id"]'
-}
-
-# reconcile_app_windows WS TITLE APP -- move APP's windows to WS, first opening
-# it when it has none (launched in the background, or asked to reopen its window).
-reconcile_app_windows() {
-  local ws="$1" title="$2" app="$3" ids wid
-  ids=$(app_window_ids "$app")
-  if [[ -z "$ids" ]]; then
-    echo "[$title] opening $app..."
-    if ! open -g -a "$app" 2>/dev/null; then
-      echo "WARNING: [$title] could not open $app, skipping" >&2
-      ((failures++)) || true
-      return 0
-    fi
-    for _ in $(seq 1 40); do
-      sleep 0.5
-      ids=$(app_window_ids "$app")
-      [[ -z "$ids" ]] || break
-    done
-  fi
-  if [[ -z "$ids" ]]; then
-    echo "WARNING: [$title] $app opened no window" >&2
-    ((failures++)) || true
-    return 0
-  fi
-  for wid in $ids; do
-    echo "[$title] assigning window $wid to workspace $ws..."
-    aerospace move-node-to-workspace --window-id "$wid" "$ws" 2>/dev/null || true
-  done
-  SNAPSHOT=$(snapshot_windows)
-}
-
 # metamate_window_ids WS -> ascending ids of the standalone Metamate windows on
 # WS: Chrome's windows without a browser window's title, but for a profile
-# picker and T3 Code's.
+# picker.
 metamate_window_ids() {
   aerospace list-windows --workspace "$1" --json 2>/dev/null \
-    | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" --arg t3title "$T3_ANY_TITLE_PATTERN" \
-      --argjson t3ids "$(t3_window_ids_json)" --arg browser "$CHROME_BROWSER_TITLE_PATTERN" \
+    | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" \
+      --arg browser "$CHROME_BROWSER_TITLE_PATTERN" \
       '.[] | select(
         ."app-name" == $app and
         ((.["window-title"] // "") | test($invalid) | not) and
-        ((.["window-title"] // "") | test($t3title) | not) and
-        ((.["window-title"] // "") | test($browser) | not) and
-        (.["window-id"] | IN($t3ids[]) | not)
+        ((.["window-title"] // "") | test($browser) | not)
       ) | .["window-id"]' | sort -n
 }
 
@@ -1557,14 +596,12 @@ metamate_url() {
 # a row adopts those before opening more.
 metamate_spare_window() {
   aerospace list-windows --all --json --format '%{window-id}%{workspace}%{app-name}%{window-title}' 2>/dev/null \
-    | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" --arg t3title "$T3_ANY_TITLE_PATTERN" \
-      --argjson t3ids "$(t3_window_ids_json)" --arg browser "$CHROME_BROWSER_TITLE_PATTERN" --arg sweep "$SWEEP_WORKSPACE" '
+    | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" \
+      --arg browser "$CHROME_BROWSER_TITLE_PATTERN" --arg sweep "$SWEEP_WORKSPACE" '
       [ .[] | select(
           ."app-name" == $app and
           ((.["window-title"] // "") | test($invalid) | not) and
-          ((.["window-title"] // "") | test($t3title) | not) and
-          ((.["window-title"] // "") | test($browser) | not) and
-          (.["window-id"] | IN($t3ids[]) | not)
+          ((.["window-title"] // "") | test($browser) | not)
       ) ]
       | ([ .[] | select(.workspace == $sweep) ] | sort_by(.["window-id"])) as $swept
       | ([ group_by(.workspace)[] | select(.[0].workspace != $sweep) | sort_by(.["window-id"]) | .[1:][] ]
@@ -1597,7 +634,7 @@ reconcile_metamate_window() {
     return 0
   }
   if wid=$(wait_for_new_window "$CHROME_APP" "$before_snapshot" \
-      "$CHROME_BROWSER_TITLE_PATTERN|$CHROME_INVALID_TITLE_PATTERN|$T3_ANY_TITLE_PATTERN"); then
+      "$CHROME_BROWSER_TITLE_PATTERN|$CHROME_INVALID_TITLE_PATTERN"); then
     aerospace move-node-to-workspace --window-id "$wid" "$ws" 2>/dev/null || true
   else
     echo "WARNING: [$title] could not find the new Metamate window" >&2
@@ -1607,20 +644,15 @@ reconcile_metamate_window() {
 }
 
 # stray_window_ids WS -> ids of the windows on WS that are no row's: not a
-# terminal, Chrome, Omnigent, T3 Code's browser, Metamate's installed app (whose
-# windows bin-macos/nvs-open places) or an app row's app on WS. An Orchest
-# workspace window is a stray too: only the Overview, on workspace 11, is kept.
+# terminal, Chrome or Metamate's installed app (whose windows bin-macos/nvs-open
+# places).
 stray_window_ids() {
   aerospace list-windows --workspace "$1" --json 2>/dev/null \
-    | jq -r --arg chrome "$CHROME_APP" --arg omnigent "$OMNIGENT_APP" --arg t3 "$T3_BROWSER" \
-        --arg metamate "$METAMATE_APP_PATTERN" --arg apps "$(app_row_apps "$1")" \
+    | jq -r --arg chrome "$CHROME_APP" --arg metamate "$METAMATE_APP_PATTERN" \
       '[.[] | select(
-        (."app-name" | IN($apps | split("\n")[]) | not) and
         ."app-name" != "Ghostty" and
         ."app-name" != "cmux" and
         ."app-name" != $chrome and
-        ."app-name" != $omnigent and
-        ."app-name" != $t3 and
         (."app-name" | test($metamate) | not)
       )] | .[]["window-id"]'
 }
@@ -1723,7 +755,7 @@ reserve_ws11_chrome() {
 # be loading after the window exists. arrange-workspaces is
 # destructive (flatten + rebuild) and produces unrecoverable layouts
 # when the expected window set is incomplete — e.g. a workspace with
-# only Orchest + one app window present hits the single-accordion-window
+# only one window present hits the single-accordion-window
 # scaffold branch, then a late Ghostty/Chrome arrival triggers
 # a layout rebuild and the resulting `move` calls can create unwanted nesting.
 # Returns 0 if all entries are satisfied within the timeout, 1 otherwise.
@@ -1820,8 +852,7 @@ reconcile_expected_managed_windows() {
 }
 
 # reconcile_row WS TYPE TITLE REST -- find or open one WORKSPACES row's window
-# and move it to WS. A row whose window needs a tunnel that is not through Duo
-# yet is left for --deferred (defer_row). Problems count in $failures.
+# and move it to WS. Problems count in $failures.
 reconcile_row() {
   local ws="$1" type="$2" title="$3" rest="$4"
 
@@ -1928,7 +959,7 @@ reconcile_row() {
           ((failures++)) || true
           return 0
         }
-        window_id=$(wait_for_new_window "$app_name" "$before_snapshot" "$T3_TITLE_PATTERN") || {
+        window_id=$(wait_for_new_window "$app_name" "$before_snapshot") || {
           window_id=$(get_focused_window_id)
         }
         if [[ -n "$window_id" ]]; then
@@ -1945,81 +976,8 @@ reconcile_row() {
         SNAPSHOT=$(snapshot_windows)
       fi
       ;;
-    omnigent)
-      app_name="$OMNIGENT_APP"
-
-      if ! ensure_omnigent_running; then
-        echo "WARNING: [$title] Omnigent app did not start, skipping" >&2
-        ((failures++)) || true
-        return 0
-      fi
-
-      # The window is pinned to the origin that carries its host/checkout
-      # memory, and nothing exposes a window's origin to AeroSpace, so adopting
-      # an arbitrary Omnigent window could pin the wrong location here. Fire
-      # this workspace's deep link instead and take the window the app raises.
-      deep_link=$(omnigent_deep_link "${rest:-$ws}") || deep_link=""
-      if [[ -n "$deep_link" ]]; then
-        echo "[$title] pinning workspace $ws to ${deep_link#omnigent://}"
-        # Restore the full trust set first, or an origin evicted from the app's
-        # 5-slot recents list prompts for consent again. See the function.
-        omnigent_seed_known_origins
-        before_ids=$(omnigent_window_ids)
-        before_focus=$(get_focused_window_id)
-        open "$deep_link" >/dev/null 2>&1 || true
-        if window_id=$(wait_for_omnigent_link_window "$before_ids" "$before_focus"); then
-          aerospace move-node-to-workspace --window-id "$window_id" "$ws" 2>/dev/null || true
-          claim_omnigent_window "$window_id"
-        else
-          echo "WARNING: [$title] deep link landed no window; the first link to an" >&2
-          echo "         origin needs its consent dialog accepted once" >&2
-          ((failures++)) || true
-        fi
-        SNAPSHOT=$(snapshot_windows)
-      else
-        # Degraded: no workspace table, or no row in it for this workspace. An
-        # unscoped window is better than no window at login.
-        echo "WARNING: [$title] could not resolve an origin for workspace $ws;" >&2
-        echo "         falling back to an unscoped window" >&2
-        existing=$(find_unclaimed_omnigent_window "$ws") || true
-        [[ -n "$existing" ]] || existing=$(find_unclaimed_omnigent_window) || true
-        if [[ -n "$existing" ]]; then
-          echo "[$title] assigning existing Omnigent window $existing to workspace $ws..."
-          aerospace move-node-to-workspace --window-id "$existing" "$ws" 2>/dev/null || true
-          claim_omnigent_window "$existing"
-        else
-          echo "[$title] creating on workspace $ws..."
-          before_snapshot="$SNAPSHOT"
-          create_omnigent_window || {
-            echo "WARNING: [$title] creation failed, skipping" >&2
-            ((failures++)) || true
-            return 0
-          }
-          # No focused-window fallback here: a menu-click window is claimed by
-          # ID, so misidentifying one pins the wrong window to this workspace
-          # for the rest of the run. The deep-link path above can trust focus
-          # because the app raises the window the link targeted.
-          if window_id=$(wait_for_new_window "$app_name" "$before_snapshot" \
-              "$OMNIGENT_INVALID_TITLE_PATTERN"); then
-            aerospace move-node-to-workspace --window-id "$window_id" "$ws" 2>/dev/null || true
-            claim_omnigent_window "$window_id"
-          else
-            echo "WARNING: [$title] could not find new Omnigent window" >&2
-            ((failures++)) || true
-          fi
-          SNAPSHOT=$(snapshot_windows)
-        fi
-      fi
-      ;;
-    t3)
-      reconcile_t3_window "$ws" "$title" "${rest:-$ws}"
-      ! t3_row_waits_on_tunnel "${rest:-$ws}" || defer_row "$ws|t3"
-      ;;
     metamate)
       reconcile_metamate_window "$ws" "$title"
-      ;;
-    app)
-      reconcile_app_windows "$ws" "$title" "$rest"
       ;;
   esac
 }
@@ -2028,22 +986,13 @@ reconcile_row() {
 # A full run that leaves nothing a rerun could fix records steady_state: a
 # digest of everything its rows, sweeps and layout pass read. A later run that
 # finds the same digest skips them, as they would all find nothing to do. It
-# still does what a full run redoes every time: the tunnel checks and cleanups
-# before this point, pinning Omnigent's window to its conversation, launching
-# Orchest, the workspace-11 dashboard and T3 Code's client settings. A row
-# deferred, or a window changed by any of those, makes it a full run after all.
+# still does what a full run redoes every time: the tunnel checks before this
+# point and the workspace-11 dashboard.
 # The digest has the boot and the apps' processes, so a login never matches, and
-# this script's code and the workspace table, so neither can change under it. It
-# has no monitors: a monitor unplugged and plugged back in leaves them as they
-# were, but not the splits, so every run checks those (arrange-workspaces --splits).
+# this script's code and the workspace table, so neither can change under it.
 STEADY_STATE_FILE="${STARTUP_STEADY_STATE_FILE:-$HOME/.local/state/startup-windows-steady}"
-STEADY_WARNINGS_FILE="$STEADY_STATE_FILE.warnings"
 STEADY_SNAPSHOT_FORMAT='%{window-id}%{workspace}%{app-name}%{window-title}%{window-parent-container-layout}%{workspace-root-container-layout}'
 fast_path=false
-# Warnings a full run may end with and still record its digest: a link that
-# waits on a token only its tunnel's next connect brings, which changes the
-# digest's pools. A fast run repeats them.
-t3_token_warnings=()
 
 steady_snapshot() {
   aerospace list-windows --all --json --format "$STEADY_SNAPSHOT_FORMAT" 2>/dev/null
@@ -2077,9 +1026,8 @@ steady_titles() {
     rows+="$ws"$'\t'"$app"$'\t'"$title_match"$'\n'
   done
   jq -r --arg rows "$rows" --arg sweep "$SWEEP_WORKSPACE" \
-      --arg chrome "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" --arg t3any "$T3_ANY_TITLE_PATTERN" \
-      --arg browser "$CHROME_BROWSER_TITLE_PATTERN" --arg t3app "$T3_BROWSER" --arg t3title "$T3_TITLE_PATTERN" \
-      --arg omnigent "$OMNIGENT_APP" --arg omnigent_invalid "$OMNIGENT_INVALID_TITLE_PATTERN" \
+      --arg chrome "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" \
+      --arg browser "$CHROME_BROWSER_TITLE_PATTERN" \
       --arg cal "$WS11_CAL_TITLE_RE" --arg slack "$WS11_SLACK_TITLE_RE" --arg ws11 "$WS11_WORKSPACE" '
     def title: (.["window-title"] // "");
     def pick($all; $re):
@@ -2091,14 +1039,10 @@ steady_titles() {
         | "cls \(.["window-id"]) " + (
             if ."app-name" == $chrome then
               (if (title | test($invalid)) then "invalid"
-               elif (title | test($t3any)) then "t3"
                elif (title | test($browser) | not) then "metamate"
                elif (title | test($cal)) then "cal"
                elif (title | test($slack)) then "slack"
                else "page" end)
-            elif ."app-name" == $t3app then (if (title | test($t3title)) then "t3" else "loading" end)
-            elif ."app-name" == $omnigent then (if (title | test($omnigent_invalid)) then "invalid" else "chat" end)
-            elif ."app-name" == "Orchest" then ([title | capture("\\[(?<id>[^]]+)\\]$")][0].id // "main")
             else "-" end) ),
       ( $rows | split("\n")[] | select(. != "") | split("\t") as [$ws, $app, $re]
         | ([ $all[] | select(."app-name" == $app and (title | test($re; "i"))) ] | sort_by(.["window-id"])) as $m
@@ -2106,8 +1050,8 @@ steady_titles() {
       "ws11 cal \(pick($all; $cal)) slack \(pick($all; $slack))"' <<< "$1" | sort
 }
 
-# steady_cheap -> the part of the digest one AeroSpace query and no network gives.
-steady_cheap() {
+# steady_state -> the digest.
+steady_state() {
   local snapshot
   snapshot=$(steady_snapshot) || return 1
   [[ -n "$snapshot" ]] || return 1
@@ -2117,7 +1061,7 @@ steady_cheap() {
   table=$({ printf '%s\n' "${WORKSPACES[@]}"; workspaces --json; } | PATH="$PATH:/sbin" md5 -q)
   [[ -n "$boot" && -n "$code" && -n "$table" ]] || return 1
   echo "boot $boot"
-  aerospace list-apps 2>/dev/null | awk -F'|' -v want="|Ghostty|cmux|$CHROME_APP|$T3_BROWSER|$OMNIGENT_APP|Orchest|Obsidian|" '
+  aerospace list-apps 2>/dev/null | awk -F'|' -v want="|Ghostty|cmux|$CHROME_APP|Obsidian|" '
     { for (i = 1; i <= 3; i++) gsub(/^ +| +$/, "", $i)
       if (index(want, "|" $3 "|")) print "app", $1, $3 }' | sort
   echo "code $code"
@@ -2126,110 +1070,35 @@ steady_cheap() {
   steady_titles "$snapshot"
 }
 
-# t3_pool_state DEVSERVER -> its token pool as t3_take_pairing_token sees it:
-# how many tokens wait, and whether its tunnel has pooled none yet ("absent"),
-# is still pooling ("filling") or is done ("done").
-t3_pool_state() {
-  local dir="$T3_PAIRING_DIR/$1" fill=done
-  if [[ ! -d "$dir" ]]; then
-    fill=absent
-  elif [[ -n "$(find "$dir" -type f -mtime "-${T3_PAIRING_FILL_SECONDS}s" 2>/dev/null | head -n 1)" ]]; then
-    fill=filling
-  fi
-  echo "$(find "$dir" -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ') $fill"
-}
-
-# steady_t3 -> the rest: which window is on which T3 Code origin, the servers
-# each origin is set up with, the servers' environment ids, and the tokens
-# pooled for links.
-steady_t3() {
-  local row ws host port state
-  [[ "$STARTUP_T3_WINDOWS" == 1 ]] || return 0
-  t3_windows | sort | sed 's/^/t3win /'
-  while IFS=$'\t' read -r ws host port; do
-    [[ -n "$ws" ]] || continue
-    row=$(t3_workspace_window "$ws") || row=""
-    state="${row%%$'\t'*}"
-    echo "t3state $ws $(ls "$state/$T3_SERVERS_DIR" 2>/dev/null | tr '\n' ' ')"
-    echo "env $port $(t3_environment_id "http://127.0.0.1:$port")"
-    [[ "$host" == "$T3_LOCAL_HOST" ]] || echo "pool $host $(t3_pool_state "$host")"
-  done < <(workspaces --json 2>/dev/null | jq -r --arg local "$T3_LOCAL_HOST" '
-    .workspaces[] | select((.t3Url // "") != "")
-    | [.workspace, (.host // $local), (.t3Url | capture(":(?<p>[0-9]+)/").p)] | @tsv') | sort -u
-}
-
-# steady_state -> the digest, cheap part first.
-steady_state() {
-  local cheap t3
-  cheap=$(steady_cheap) || return 1
-  t3=$(steady_t3)
-  printf '%s\n--t3\n%s\n' "$cheap" "$t3"
-}
-
-# fast_path_applies -- whether this run finds the digest the last full run left
-# (and nothing waits on a tunnel): the cheap part first, so a changed window
-# costs no T3 Code listing or server round trips.
+# fast_path_applies -- whether this run finds the digest the last full run left.
 fast_path_applies() {
-  local recorded cheap t3
-  [[ "$STARTUP_FULL" != true && -s "$STEADY_STATE_FILE" && -z "$(read_pending_file)" ]] || return 1
-  recorded=$(cat "$STEADY_STATE_FILE")
-  cheap=$(steady_cheap) || return 1
-  [[ "$cheap" == "${recorded%%$'\n'--t3*}" ]] || return 1
-  t3=$(steady_t3)
-  [[ "$(printf '%s\n--t3\n%s\n' "$cheap" "$t3")" == "$recorded" ]]
+  local state
+  [[ "$STARTUP_FULL" != true && -s "$STEADY_STATE_FILE" ]] || return 1
+  state=$(steady_state) || return 1
+  [[ "$state" == "$(cat "$STEADY_STATE_FILE")" ]]
 }
 
 # record_steady_state -- after a full run that left nothing a rerun could fix,
-# record its digest (and the token warnings it ended with); after any other,
-# forget the last one.
+# record its digest; after any other, forget the last one.
 record_steady_state() {
   local state
   if [[ "$fast_path" == true ]]; then
     return 0
   fi
-  if [[ "$failures" -eq "${#t3_token_warnings[@]}" && -z "$pending_rows" && -z "$t3_unreachable_hosts" ]] \
-      && state=$(steady_state); then
+  if [[ "$failures" -eq 0 ]] && state=$(steady_state); then
     mkdir -p "$(dirname "$STEADY_STATE_FILE")"
-    { [[ ${#t3_token_warnings[@]} -eq 0 ]] || printf '%s\n' "${t3_token_warnings[@]}"; } > "$STEADY_WARNINGS_FILE.tmp"
     printf '%s\n' "$state" > "$STEADY_STATE_FILE.tmp"
-    mv "$STEADY_WARNINGS_FILE.tmp" "$STEADY_WARNINGS_FILE"
     mv "$STEADY_STATE_FILE.tmp" "$STEADY_STATE_FILE"
   else
-    rm -f "$STEADY_STATE_FILE" "$STEADY_WARNINGS_FILE"
-  fi
-}
-
-# Once the T3 Code windows are up, sync their client settings (appearance and
-# the like) with ~/dotfiles/t3code/client-settings.json: a setting changed in
-# any window reaches the file and every other window. It only reads and writes
-# pages, so it runs while the rest of the run lays windows out, and reports at
-# the end (finish_t3_settings).
-t3_settings_pid=""
-t3_settings_log="$STARTUP_LOCK_DIR/t3-client-settings.log"
-start_t3_settings() {
-  [[ "$STARTUP_T3_WINDOWS" == 1 ]] || return 0
-  t3-client-settings > "$t3_settings_log" 2>&1 &
-  t3_settings_pid=$!
-}
-finish_t3_settings() {
-  local rc=0
-  [[ -n "$t3_settings_pid" ]] || return 0
-  wait "$t3_settings_pid" || rc=$?
-  t3_settings_pid=""
-  cat "$t3_settings_log" 2>/dev/null || true
-  rm -f "$t3_settings_log"
-  if [[ "$rc" -ne 0 ]]; then
-    echo "WARNING: T3 Code's client settings were not synced (above); rerun ~/bin/t3-client-settings" >&2
-    ((failures++)) || true
+    rm -f "$STEADY_STATE_FILE"
   fi
 }
 
 # finish_run -- what every full run ends with, a fast one included: the
-# workspace-11 dashboard, T3 Code's client settings, focus, SketchyBar, and the
-# summary.
+# workspace-11 dashboard, focus, SketchyBar, and the summary.
 finish_run() {
   # Provision and arrange the workspace-11 dashboard after the standard workspace
-  # passes have converged and Orchest is up. The reserved ids travel with the
+  # passes have converged. The reserved ids travel with the
   # call: arrange-ws11 would otherwise re-resolve '^Calendar\b' / ' - Slack - ' from
   # scratch, and any other Chrome window showing a calendar matches just as well.
   WS11_CAL_WINDOW_ID="$WS11_CAL_WINDOW_ID" \
@@ -2239,26 +1108,12 @@ finish_run() {
     ((failures++)) || true
   }
 
-  finish_t3_settings
-
   # Focus workspace 1
   aerospace workspace 1 2>/dev/null || true
 
   # Trigger SketchBar reconciliation so items are created for any workspaces
   # that appeared after SketchBar's initial sync (T, Z, etc.)
   sketchybar --trigger aerospace_reconcile 2>/dev/null || true
-
-  if [[ -n "$pending_rows" ]]; then
-    echo ""
-    echo "Waiting on a tunnel: $(printf '%s\n' "$pending_rows" | paste -sd ' ' -)"
-    echo "  Each tunnel on workspace T opens these once it is through Duo"
-    echo "  (startup-windows --deferred, logged to ~/.local/state/startup-windows-logs/deferred.log)."
-  fi
-  if [[ " $t3_unreachable_hosts " == *" $T3_LOCAL_HOST "* ]]; then
-    echo ""
-    echo "The Mac's T3 Code server did not answer: is com.mkarrmann.t3-local loaded?"
-    echo "  Rerun ~/bin/startup-windows once it is."
-  fi
 
   record_steady_state
   if [[ "$failures" -gt 0 ]]; then
@@ -2282,64 +1137,6 @@ if ! aerospace list-windows --all &>/dev/null; then
   exit 1
 fi
 
-# ── Deferred rows (--deferred) ───────────────────────────────────────
-# Only the rows the last run left for a tunnel. Nothing is swept, so windows
-# opened since login stay where they are, and only the workspaces those rows
-# are on are arranged again (without --force, so one whose windows did not
-# change keeps its sizes).
-if [[ "$DEFERRED" == true ]]; then
-  # The list starts over: a row this run cannot finish is deferred again, and
-  # one no longer in WORKSPACES drops out.
-  deferred_rows=$(read_pending_file)
-  pending_rows=""
-  pending_ready=true
-  if [[ -z "$deferred_rows" ]]; then
-    echo "No deferred windows."
-    exit 0
-  fi
-  echo "Deferred windows: $(printf '%s\n' "$deferred_rows" | paste -sd ' ' -)"
-  # This run starts as a tunnel connects, a moment before its forwards serve
-  # and its pairing tokens are pooled: give the servers that long.
-  T3_SERVER_WAIT="${T3_DEFERRED_SERVER_WAIT:-30}"
-  SNAPSHOT=$(snapshot_windows)
-  failures=0
-  deferred_workspaces=""
-  deferred_t3=false
-  for entry in "${WORKSPACES[@]}"; do
-    IFS='|' read -r ws type title rest <<< "$entry"
-    [[ $'\n'"$deferred_rows"$'\n' == *$'\n'"$ws|$type"$'\n'* ]] || continue
-    reconcile_row "$ws" "$type" "$title" "$rest"
-    [[ " $deferred_workspaces " == *" $ws "* ]] || deferred_workspaces+=" $ws"
-    [[ "$type" != t3 ]] || deferred_t3=true
-  done
-  if [[ "$deferred_t3" == true ]]; then
-    t3-client-settings || {
-      echo "WARNING: T3 Code's client settings were not synced (above); rerun ~/bin/t3-client-settings" >&2
-      ((failures++)) || true
-    }
-  fi
-  # With no arguments arrange-workspaces would take every workspace. --insert:
-  # this runs when a tunnel connects, while you work, so it fits the new windows
-  # in without showing each workspace; a full rebuild would flip through them.
-  if [[ -n "$deferred_workspaces" ]]; then
-    # shellcheck disable=SC2086  # one argument per workspace
-    arrange-workspaces --insert $deferred_workspaces || {
-      echo "WARNING: arrange-workspaces did not converge" >&2
-      ((failures++)) || true
-    }
-  fi
-  sketchybar --trigger aerospace_reconcile 2>/dev/null || true
-  if [[ -n "$pending_rows" ]]; then
-    echo "Still waiting on a tunnel: $(printf '%s\n' "$pending_rows" | paste -sd ' ' -)"
-  fi
-  if [[ "$failures" -gt 0 ]]; then
-    echo "Done with ${failures} warning(s)."
-  else
-    echo "Done."
-  fi
-  exit 0
-fi
-
 # Ensure Ghostty is running (but don't close its default window).
 # Ghostty creates a default window on launch. We leave it open so the
 # SNAPSHOT captures it — this prevents wait_for_new_window from
@@ -2350,16 +1147,12 @@ if ! osascript -e 'application "Ghostty" is running' 2>/dev/null | grep -q 'true
   sleep 2
 fi
 
-# Before anything opens Chrome, so the launch reaches your own.
-retire_t3_profile_chromes
-
 # Snapshot all windows
 SNAPSHOT=$(snapshot_windows)
 
 failures=0
 
-# The tunnels first: each waits on Duo, and every window that needs one opens
-# only once it is through, so the sooner they ask the better.
+# The tunnels first: each waits on Duo, so the sooner they ask the better.
 is_tunnel_row() {
   [[ "$1" =~ ^[^|]*\|ghostty\|[^|]*\|[^|]*\|[^|]*\|nvs-tunnels\  ]]
 }
@@ -2369,77 +1162,12 @@ for entry in "${WORKSPACES[@]}"; do
   reconcile_row "$ws" "$type" "$title" "$rest"
 done
 
-# The local Omnigent proxy exposes the hub on Mac loopback. The CCO and FTW
-# nvs-tunnels supply its candidate-specific upstream forwards. Retire any
-# unsupervised copy first, so the probe below reports on the launchd-owned one
-# rather than on whichever copy happened to win the port.
-retire_unsupervised_mac_proxy
-close_retired_omnigent_tunnel_windows
-# Bounded: while a tunnel waits on Duo the proxy accepts and then holds the
-# connection, which hung a run before it printed anything.
-if ! omnigent_hub_answers; then
-  echo "Omnigent proxy is not healthy at http://127.0.0.1:${OMNIGENT_PORT} (check: launchctl print gui/\$UID/com.mkarrmann.omnigent-tunnel, and ~/.local/state/omnigent-tunnel/stderr.log); the nvs-tunnels windows below supply its upstream forwards; Omnigent's window shows a waiting page until then" >&2
-fi
-
-# The desktop app connects through the TLS front door, not OMNIGENT_PORT, so it
-# needs its own probe: the plain-HTTP check above passes even when this is down.
-# Deliberately not `-k` — an untrusted CA fails the app exactly like an outage,
-# so the probe has to exercise the same trust path Chromium will.
-if ! curl -sf -m 5 "https://localhost:${OMNIGENT_TLS_PORT}/health" >/dev/null 2>&1; then
-  echo "Omnigent TLS front door is not healthy at https://localhost:${OMNIGENT_TLS_PORT}; the app will fail to connect (check: launchctl print gui/\$UID/com.mkarrmann.omnigent-tls, and 'caddy trust' for the local CA)" >&2
-fi
-
-# The app updates itself every six hours, so this should never fire. That is
-# the point: the last time it went stale nothing said so for two months. Only
-# exit 1 means "definitely behind" -- an unreachable feed exits 2 and stays
-# quiet, so an offline login does not cry wolf.
-omnigent_app_check_rc=0
-OMNIGENT_APP_CURL_TIMEOUT=5 omnigent-app-ensure --check >/dev/null 2>&1 || omnigent_app_check_rc=$?
-if [[ "$omnigent_app_check_rc" == 1 ]]; then
-  echo "Omnigent desktop app is out of date and its own updater has not taken it; run 'omnigent-app-ensure --install'" >&2
-fi
-
 if fast_path_applies; then
   fast_path=true
-  echo "Nothing a full run fixes changed since the last one: pinning Omnigent, launching Orchest,"
-  echo "the splits and workspace 11 (startup-windows --full redoes everything)."
-  pending_rows=""
-  pending_ready=true
-  start_t3_settings
-  for entry in "${WORKSPACES[@]}"; do
-    IFS='|' read -r ws type title rest <<< "$entry"
-    [[ "$type" == omnigent ]] || continue
-    reconcile_row "$ws" "$type" "$title" "$rest"
-  done
-  orchest-open-workspaces ${ORCHEST_MODE_FLAG:+$ORCHEST_MODE_FLAG} || {
-    echo "WARNING: orchest-open-workspaces failed" >&2
-    ((failures++)) || true
-  }
-  # Pinning Omnigent may land another window, and launching Orchest opens one:
-  # then the sweeps and layout pass have work after all. So does a row deferred.
-  if [[ -n "$pending_rows" ]] || \
-     [[ "$(steady_windows "$(steady_snapshot)")" != "$(grep '^win ' "$STEADY_STATE_FILE")" ]]; then
-    echo "Windows changed meanwhile; doing a full run."
-    finish_t3_settings
-    # The full run starts the pending list over, keeps this run's lock and its
-    # caches in it, and prints its own timestamps' way.
-    exec env STARTUP_WINDOWS_STAMPED="$PPID" STARTUP_WINDOWS_LOCK_HELD="$$" \
-      "$0" --full ${STARTUP_ARGS[@]+"${STARTUP_ARGS[@]}"}
-  fi
-  # A monitor plugged in or out changes no window or tree, only the splits.
-  # managed_workspaces intentionally expands to separate workspace arguments.
-  # shellcheck disable=SC2046
-  arrange-workspaces --splits $(managed_workspaces) || {
-    echo "WARNING: arrange-workspaces could not check the splits" >&2
-    ((failures++)) || true
-  }
+  echo "Nothing a full run fixes changed since the last one: checking only workspace 11"
+  echo "(startup-windows --full redoes everything)."
   WS11_CAL_WINDOW_ID=$(sed -n 's/^ws11 cal \([0-9]*\) slack [0-9]*$/\1/p' "$STEADY_STATE_FILE")
   WS11_SLACK_WINDOW_ID=$(sed -n 's/^ws11 cal [0-9]* slack \([0-9]*\)$/\1/p' "$STEADY_STATE_FILE")
-  while IFS= read -r warning; do
-    [[ -n "$warning" ]] || continue
-    echo "$warning (as the last full run found)" >&2
-    ((failures++)) || true
-  done < <(cat "$STEADY_WARNINGS_FILE" 2>/dev/null)
   finish_run
   exit 0
 fi
@@ -2447,16 +1175,11 @@ fi
 # Reserve the ws-11 dashboard Chrome windows before generic Chrome distribution.
 reserve_ws11_chrome
 
-pending_rows=""
-pending_ready=true
 for entry in "${WORKSPACES[@]}"; do
   ! is_tunnel_row "$entry" || continue
   IFS='|' read -r ws type title rest <<< "$entry"
   reconcile_row "$ws" "$type" "$title" "$rest"
 done
-
-# T3 Code's client settings sync while the rest of the run lays windows out.
-start_t3_settings
 
 # Chrome session restore can continue after an individual wait_for_new_window
 # returns. Fill any still-missing Chrome slots from the restored pool, then put
@@ -2479,52 +1202,18 @@ for entry in "${WORKSPACES[@]}"; do
 done
 
 extra_chrome_ids=$(aerospace list-windows --all --json 2>/dev/null \
-  | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" --arg t3title "$T3_ANY_TITLE_PATTERN" --argjson t3ids "$(t3_window_ids_json)" \
+  | jq -r --arg app "$CHROME_APP" --arg invalid "$CHROME_INVALID_TITLE_PATTERN" \
     --arg browser "$CHROME_BROWSER_TITLE_PATTERN" \
     '.[] | select(
       ."app-name" == $app and
       ((.["window-title"] // "") | test($invalid) | not) and
-      ((.["window-title"] // "") | test($t3title) | not) and
-      ((.["window-title"] // "") | test($browser)) and
-      (.["window-id"] | IN($t3ids[]) | not)
+      ((.["window-title"] // "") | test($browser))
     ) | .["window-id"]' | sort -n) || true
 for wid in $extra_chrome_ids; do
   chrome_id_is_claimed "$wid" && continue
   echo "Sweeping surplus restored Chrome window $wid to $SWEEP_WORKSPACE..."
   aerospace move-node-to-workspace --window-id "$wid" "$SWEEP_WORKSPACE" 2>/dev/null || true
 done
-
-# Same two-step for Omnigent: fill slots whose window arrived after its
-# wait_for_new_window timed out, then sweep the surplus off managed workspaces.
-for entry in "${WORKSPACES[@]}"; do
-  IFS='|' read -r ws type _title _rest <<< "$entry"
-  [[ "$type" == "omnigent" ]] || continue
-  workspace_has_claimed_omnigent_window "$ws" && continue
-
-  existing=$(find_unclaimed_omnigent_window "$ws") || true
-  if [[ -z "$existing" ]]; then
-    existing=$(find_unclaimed_omnigent_window) || true
-    if [[ -n "$existing" ]]; then
-      echo "[Omnigent reconciliation] assigning window $existing to workspace $ws..."
-      aerospace move-node-to-workspace --window-id "$existing" "$ws" 2>/dev/null || true
-    fi
-  fi
-  [[ -z "$existing" ]] || claim_omnigent_window "$existing"
-done
-
-for wid in $(omnigent_window_ids); do
-  omnigent_id_is_claimed "$wid" && continue
-  echo "Sweeping surplus Omnigent window $wid to $SWEEP_WORKSPACE..."
-  aerospace move-node-to-workspace --window-id "$wid" "$SWEEP_WORKSPACE" 2>/dev/null || true
-done
-
-# ── Orchest ──────────────────────────────────────────────────────────
-# Launch only: its Overview window is placed on workspace 11 by arrange-ws11.
-
-orchest-open-workspaces ${ORCHEST_MODE_FLAG:+$ORCHEST_MODE_FLAG} || {
-  echo "WARNING: orchest-open-workspaces failed" >&2
-  ((failures++)) || true
-}
 
 # ── Wait for late-appearing windows ──────────────────────────────────
 

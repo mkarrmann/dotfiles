@@ -35,12 +35,10 @@ for fn in metamate_window_ids metamate_spare_window metamate_sessions metamate_u
   [[ -n "$body" ]] || { echo "could not extract $fn" >&2; exit 1; }
   eval "$body"
 done
-eval "$(grep -E '^(SWEEP_WORKSPACE|CHROME_APP|METAMATE_APP_PATTERN|CHROME_BROWSER_TITLE_PATTERN|METAMATE_ORIGIN|CHROME_INVALID_TITLE_PATTERN|T3_ANY_TITLE_PATTERN|OMNIGENT_APP|WS11_WORKSPACE)=' "$STARTUP")"
-T3_BROWSER="Brave Browser"
+eval "$(grep -E '^(SWEEP_WORKSPACE|CHROME_APP|METAMATE_APP_PATTERN|CHROME_BROWSER_TITLE_PATTERN|METAMATE_ORIGIN|CHROME_INVALID_TITLE_PATTERN|WS11_WORKSPACE)=' "$STARTUP")"
 METAMATE_LIST_TIMEOUT=10
 METAMATE_SESSIONS_CACHE="$TMP/metamate-sessions.json"
 claimed_chrome_ids=""
-t3_window_ids_json() { echo '[]'; }
 sleep() { :; }
 
 workspaces() {

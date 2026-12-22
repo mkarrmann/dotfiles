@@ -90,7 +90,7 @@ STUB
 # deterministic build, which is the documented fallback.
 printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/bin/osascript"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/bin/sleep"
-printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/bin/open"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$AEROSPACE_STATE/open.log"\n' > "$TMP/bin/open"
 chmod +x "$TMP/bin/aerospace" "$TMP/bin/osascript" "$TMP/bin/sleep" "$TMP/bin/open"
 
 failures=0
@@ -115,9 +115,9 @@ run_case() {
 # Calendar 162 is ws 2's Chrome window that the user navigated to a calendar.
 DUPLICATE_CALENDAR=$(printf '%s\n' \
   $'102\t11\tGoogle Chrome\tCalendar - Google Chrome - Matt (Meta)' \
-  $'122\t11\tGoogle Chrome\tChat - Google Chrome - Matt (Meta)' \
+  $'122\t11\tGoogle Chrome\tSomeone (DM) - Meta - Slack - Google Chrome - Matt (Meta)' \
   $'501\t11\tObsidian\tRelease Notes - Obsidian' \
-  $'2012\t11\tOrchest\tOrchest' \
+  $'2012\t11\tTodoist\tToday' \
   $'158\t2\tGhostty\tCCO-checkout1' \
   $'162\t2\tGoogle Chrome\tCalendar - Google Chrome - Matt (Meta)')
 
@@ -138,9 +138,9 @@ echo "1b. same, with the foreign Calendar enumerated first"
 run_case dup_shuffled "$(printf '%s\n' \
   $'162\t2\tGoogle Chrome\tCalendar - Google Chrome - Matt (Meta)' \
   $'102\t11\tGoogle Chrome\tCalendar - Google Chrome - Matt (Meta)' \
-  $'122\t11\tGoogle Chrome\tChat - Google Chrome - Matt (Meta)' \
+  $'122\t11\tGoogle Chrome\tSomeone (DM) - Meta - Slack - Google Chrome - Matt (Meta)' \
   $'501\t11\tObsidian\tRelease Notes - Obsidian' \
-  $'2012\t11\tOrchest\tOrchest' \
+  $'2012\t11\tTodoist\tToday' \
   $'158\t2\tGhostty\tCCO-checkout1')"
 [[ "$WS11" == "102 122 501 2012" ]] || fail "ws11 = [$WS11], want [102 122 501 2012]"
 [[ "$(awk -F'\t' '$1==162{print $2}' "$CASE_DIR/windows.tsv")" == "2" ]] \
@@ -166,7 +166,7 @@ grep -q 'reserved Calendar window 501 is gone' <<< "$OUT" \
 
 echo "5. foreign windows on ws 11 are evicted"
 run_case evict "$(printf '%s\n' "$DUPLICATE_CALENDAR" \
-  $'72\t11\tTodoist\tToday' \
+  $'72\t11\tFinder\tDownloads' \
   $'805\t11\tGoogle Chrome\tThe Rust Programming Language')"
 [[ "$WS11" == "102 122 501 2012" ]] || fail "ws11 = [$WS11], want [102 122 501 2012]"
 grep -q 'evicting foreign window 72' <<< "$OUT" || fail "did not report evicting 72"
@@ -174,9 +174,9 @@ grep -q 'evicting foreign window 805' <<< "$OUT" || fail "did not report evictin
 
 echo "6. never takes a Calendar window off another workspace"
 run_case nosteal "$(printf '%s\n' \
-  $'122\t11\tGoogle Chrome\tChat - Google Chrome - Matt (Meta)' \
+  $'122\t11\tGoogle Chrome\tSomeone (DM) - Meta - Slack - Google Chrome - Matt (Meta)' \
   $'501\t11\tObsidian\tRelease Notes - Obsidian' \
-  $'2012\t11\tOrchest\tOrchest' \
+  $'2012\t11\tTodoist\tToday' \
   $'162\t2\tGoogle Chrome\tCalendar - Google Chrome - Matt (Meta)')"
 [[ "$(awk -F'\t' '$1==162{print $2}' "$CASE_DIR/windows.tsv")" == "2" ]] \
   || fail "took ws2's Calendar window instead of opening a new one"
@@ -185,9 +185,9 @@ grep -q 'opening Chrome https://www.internalfb.com/calendar' <<< "$OUT" \
 
 echo "7. reclaims a dashboard window parked on the sweep workspace"
 run_case reclaim "$(printf '%s\n' \
-  $'122\t11\tGoogle Chrome\tChat - Google Chrome - Matt (Meta)' \
+  $'122\t11\tGoogle Chrome\tSomeone (DM) - Meta - Slack - Google Chrome - Matt (Meta)' \
   $'501\t11\tObsidian\tRelease Notes - Obsidian' \
-  $'2012\t11\tOrchest\tOrchest' \
+  $'2012\t11\tTodoist\tToday' \
   $'102\tZ\tGoogle Chrome\tCalendar - Google Chrome - Matt (Meta)' \
   $'162\t2\tGoogle Chrome\tCalendar - Google Chrome - Matt (Meta)')"
 [[ "$WS11" == "102 122 501 2012" ]] || fail "ws11 = [$WS11], want [102 122 501 2012]"
@@ -195,13 +195,25 @@ run_case reclaim "$(printf '%s\n' \
 echo "8. equal-title candidates resolve deterministically by window id"
 for run in 1 2 3; do
   run_case "det$run" "$(printf '%s\n' \
-    $'122\t11\tGoogle Chrome\tChat - Google Chrome - Matt (Meta)' \
+    $'122\t11\tGoogle Chrome\tSomeone (DM) - Meta - Slack - Google Chrome - Matt (Meta)' \
     $'501\t11\tObsidian\tRelease Notes - Obsidian' \
-    $'2012\t11\tOrchest\tOrchest' \
+    $'2012\t11\tTodoist\tToday' \
     $'300\tZ\tGoogle Chrome\tCalendar - Google Chrome - Matt (Meta)' \
     $'200\tZ\tGoogle Chrome\tCalendar - Google Chrome - Matt (Meta)')"
   [[ "$WS11" == "122 200 501 2012" ]] || fail "run $run picked [$WS11], want [122 200 501 2012]"
 done
+echo "9. reserved Todoist id wins over another Todoist window on ws 11"
+run_case todoist_reserved "$(printf '%s\n' "$DUPLICATE_CALENDAR" $'72\t11\tTodoist\tInbox')" WS11_TODOIST_WINDOW_ID=2012
+[[ "$WS11" == "102 122 501 2012" ]] || fail "ws11 = [$WS11], want [102 122 501 2012]"
+[[ "$(awk -F'\t' '$1==72{print $2}' "$CASE_DIR/windows.tsv")" == "Z" ]] \
+  || fail "unreserved Todoist 72 was not evicted to Z"
+
+echo "10. a missing Todoist window is launched with open -a Todoist"
+run_case todoist_missing "$(grep -v $'\tTodoist\t' <<< "$DUPLICATE_CALENDAR")"
+grep -qx -- '-a Todoist' "$CASE_DIR/open.log" 2>/dev/null \
+  || fail "did not launch Todoist (open calls: $(cat "$CASE_DIR/open.log" 2>/dev/null))"
+grep -q 'Todoist window not found' <<< "$OUT" || fail "did not report the missing Todoist slot"
+
 
 if [[ "$failures" -ne 0 ]]; then
   echo "arrange-ws11 tests: $failures failure(s)" >&2
