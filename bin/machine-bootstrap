@@ -71,8 +71,14 @@ nvim_binary() {
 }
 
 # Parsers before Mason: see bin/nvim-tools-ensure on concurrent installs.
+# The rpm CLI from nvim_binary is too old for nvim-treesitter to generate
+# parsers; replace it with bin/tree-sitter-ensure's where cargo exists, which
+# this script does not install.
 nvim_config_tools() {
   step nvim-plugins "$DOTFILES_DIR/bin/nvim-plugins-ensure" --restore || return 1
+  if command -v cargo >/dev/null 2>&1 || [[ -x "$HOME/.cargo/bin/cargo" ]]; then
+    step tree-sitter-cli "$DOTFILES_DIR/bin/tree-sitter-ensure"
+  fi
   step nvim-treesitter "$DOTFILES_DIR/bin/nvim-tools-ensure" treesitter
   local rc=$?
   step nvim-mason "$DOTFILES_DIR/bin/nvim-tools-ensure" mason || rc=1

@@ -388,7 +388,7 @@ if [[ -f "$HOME/.cargo/env" ]]; then
 fi
 
 # The oldest rustc the pinned cargo tools below (bin/stylua-ensure,
-# bin/rumdl-ensure) build with: a floor, not a pin. Raise it in the same commit
+# bin/rumdl-ensure, bin/tree-sitter-ensure) build with: a floor, not a pin. Raise it in the same commit
 # as a tool pin that needs more (cargo names the version when it refuses).
 RUST_MIN_VERSION=1.94
 rustc_below_min() {
@@ -437,6 +437,12 @@ fi
 # linting when the binary is absent. See bin/rumdl-ensure.
 "$DOTFILES_DIR/bin/rumdl-ensure" \
     || warn "rumdl install failed (markdown linting will stay disabled)"
+
+# tree-sitter CLI >= 0.26.1, which nvim-treesitter needs to build parsers; the
+# devserver rpm is older. Non-fatal: existing parsers keep working, only
+# installing or updating them fails. See bin/tree-sitter-ensure.
+"$DOTFILES_DIR/bin/tree-sitter-ensure" \
+    || warn "tree-sitter-cli install failed (nvim cannot build treesitter parsers)"
 
 # GitHub CLI, latest release into ~/.local/bin. Non-fatal for the same reason
 # as marksman: release assets are not reachable from every host, and nothing

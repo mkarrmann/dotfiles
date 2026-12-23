@@ -2,16 +2,18 @@ local _hostname = vim.uv.os_gethostname():gsub("%.facebook%.com$", "")
 
 return {
 	{
+		-- nvim-treesitter runs `tree-sitter` from PATH and needs >= 0.26.1, which
+		-- bin/tree-sitter-ensure installs to ~/.cargo/bin. The nvs units' PATH
+		-- has only the older system CLI in /usr/bin, so put the cargo one first.
 		"nvim-treesitter/nvim-treesitter",
+		init = function()
+			local dir = vim.fn.expand("~/.cargo/bin")
+			if vim.fn.executable(dir .. "/tree-sitter") == 1 then
+				vim.env.PATH = dir .. ":" .. vim.env.PATH
+			end
+		end,
 		opts = function(_, opts)
 			vim.list_extend(opts.ensure_installed or {}, { "cpp", "rust", "thrift", "hack" })
-			local install = require("nvim-treesitter.install")
-			install.prefer_git = false
-			if not vim.env.HTTP_PROXY then
-				install.command_extra_args = {
-					curl = { "--proxy", "http://fwdproxy:8080" },
-				}
-			end
 		end,
 	},
 	{
