@@ -8,6 +8,25 @@ local M = {}
 ---@field update_winbar fun(session: DiffSession)
 ---@field on_close fun()?
 ---@field attached table<integer, true>? Buffers this session mapped keys in.
+---@field on_show fun(session: DiffSession)? Called each time a pair is shown.
+---@field review DiffReview? Set when the split shows one diff of a review.
+
+---What a split can ask of the review it is part of (lib.session-review).
+---@class DiffReview
+---@field step fun(direction: 1|-1) Check out and show the next or previous diff.
+---@field set_viewed fun(viewed: boolean) Mark the shown file; when viewed, go to the next one.
+---@field send fun() Send the comments made so far.
+---@field comments DiffComments? Where comments on this diff go; nil for Phabricator drafts.
+
+---@class DiffComments
+---@field get fun(at: DiffCommentPlace): string? The comment already there.
+---@field set fun(at: DiffCommentPlace, text: string) "" removes it.
+
+---@class DiffCommentPlace
+---@field file string
+---@field is_new_file boolean Whether the lines are the new side's.
+---@field line1 integer
+---@field line2 integer
 
 ---@class DiffPair
 ---@field file string
@@ -37,7 +56,8 @@ local function current_session()
 	end
 end
 
----@type table<string, {desc: string, run: fun(session: DiffSession)}>
+---`review` actions are mapped only by a review's splits.
+---@type table<string, {desc: string, run: fun(session: DiffSession), review: boolean?}>
 local ACTIONS = {
 	["]f"] = { desc = "Next diff file", run = function(s) M.cycle(s, 1) end },
 	["[f"] = { desc = "Previous diff file", run = function(s) M.cycle(s, -1) end },
@@ -45,6 +65,10 @@ local ACTIONS = {
 	["[F"] = { desc = "First diff file", run = function(s) M.show_pair(s, 1) end },
 	["gf"] = { desc = "Jump to diff file", run = function(s) M.jump_to_file(s) end },
 	["gq"] = { desc = "Close diff", run = function(s) M.close(s) end },
+	["]d"] = { desc = "Next diff in the review", review = true, run = function(s) s.review.step(1) end },
+	["[d"] = { desc = "Previous diff in the review", review = true, run = function(s) s.review.step(-1) end },
+	["]v"] = { desc = "Mark file viewed, go to the next", review = true, run = function(s) s.review.set_viewed(true) end },
+	["[v"] = { desc = "Unmark file as viewed", review = true, run = function(s) s.review.set_viewed(false) end },
 }
 
 ---@type table<integer, integer> Buffer -> sessions that mapped keys in it.
@@ -96,20 +120,21 @@ end
 ---@type table<integer, table<string, function>> Buffer -> our map callbacks, by key.
 local ours = {}
 
----Maps the session keys in `buf`, first saving the buffer's own maps for
----them that aren't ours.
+---Maps session keys in `buf`, first saving the buffer's own maps for them that
+---aren't ours.
 ---@param buf integer
-local function claim(buf)
-	ours[buf] = ours[buf] or {}
+---@param keys string[]
+local function claim(buf, keys)
 	for _, map in ipairs(vim.api.nvim_buf_get_keymap(buf, "n")) do
-		if ACTIONS[map.lhs] and map.callback ~= ours[buf][map.lhs] then
+		if vim.list_contains(keys, map.lhs) and map.callback ~= ours[buf][map.lhs] then
 			replaced[buf][map.lhs] = map
 		end
 	end
-	for key, action in pairs(ACTIONS) do
+	for _, key in ipairs(keys) do
+		local action = ACTIONS[key]
 		local function callback()
 			local session_here = current_session()
-			if session_here then
+			if session_here and (session_here.review or not action.review) then
 				return action.run(session_here)
 			end
 			run_usual(buf, key)
@@ -133,11 +158,17 @@ local function attach(session, buf)
 	end
 	session.attached[buf] = true
 	attach_count[buf] = (attach_count[buf] or 0) + 1
-	if attach_count[buf] > 1 then
-		return
+	ours[buf] = ours[buf] or {}
+	replaced[buf] = replaced[buf] or {}
+	local keys = {}
+	for key, action in pairs(ACTIONS) do
+		if not ours[buf][key] and (session.review or not action.review) then
+			table.insert(keys, key)
+		end
 	end
-	replaced[buf] = {}
-	claim(buf)
+	if #keys > 0 then
+		claim(buf, keys)
+	end
 end
 
 -- FileType handlers map keys in the buffer again, e.g. LazyVim's treesitter
@@ -148,7 +179,7 @@ vim.api.nvim_create_autocmd("FileType", {
 		if attach_count[ev.buf] then
 			vim.schedule(function()
 				if attach_count[ev.buf] and vim.api.nvim_buf_is_valid(ev.buf) then
-					claim(ev.buf)
+					claim(ev.buf, vim.tbl_keys(ours[ev.buf]))
 				end
 			end)
 		end
@@ -162,13 +193,13 @@ local function detach(buf)
 		return
 	end
 	attach_count[buf] = nil
-	local saved = replaced[buf] or {}
+	local saved, mapped = replaced[buf], ours[buf]
 	replaced[buf] = nil
 	ours[buf] = nil
 	if not vim.api.nvim_buf_is_valid(buf) then
 		return
 	end
-	for key in pairs(ACTIONS) do
+	for key in pairs(mapped) do
 		pcall(vim.keymap.del, "n", key, { buffer = buf })
 	end
 	vim.api.nvim_buf_call(buf, function()
@@ -214,6 +245,9 @@ function M.show_pair(session, index)
 	require("lib.diff-opts").show(session.left_win, pair.new_buf, session.right_win, pair.old_buf)
 	session.update_winbar(session)
 	vim.api.nvim_set_current_win(session.left_win)
+	if session.on_show then
+		session.on_show(session)
+	end
 end
 
 ---@param session DiffSession

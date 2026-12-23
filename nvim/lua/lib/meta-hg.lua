@@ -50,6 +50,9 @@ local log_to_scuba = meta_util.log_to_scuba
 ---@field parent_rev string
 ---@field repo_root string
 ---@field split_from integer? Window to open the diff panes beside; defaults to the current one.
+---@field index integer? File to show first; defaults to the first.
+---@field on_show fun(session: DiffSession)?
+---@field review DiffReview?
 
 ---@class (exact) Hg.preblame_opts
 ---@field scrollbind boolean
@@ -1554,7 +1557,9 @@ local function open_diff_split(opts)
     pairs = vim.tbl_map(function(spec)
       return { file = spec.file, old_file = spec.old_file, is_live = false }
     end, opts.files),
-    index = 1,
+    index = opts.index or 1,
+    on_show = opts.on_show,
+    review = opts.review,
     left_win = left_win,
     right_win = right_win,
     commit = vim.tbl_extend("force", opts.target, { hash = pinned[2] }),
@@ -1613,13 +1618,13 @@ local function open_diff_split(opts)
     end, session.pairs))
   end
 
-  diff_split_load_pair(session, session.pairs[1])
-  if not session.pairs[1].old_buf then
+  diff_split_load_pair(session, session.pairs[session.index])
+  if not session.pairs[session.index].old_buf then
     session.on_close()
     return
   end
 
-  diff_session.show_pair(session, 1)
+  diff_session.show_pair(session, session.index)
 end
 
 --- Changed files, each paired with its copy source. Sources that were renamed
@@ -2715,6 +2720,7 @@ end
 ---@field rev string The commit whose diff the comment goes on.
 ---@field is_new_file boolean Whether the lines are from `rev` (else from its parent).
 ---@field live_buf integer? File buffer the lines are from, which may differ from `rev`.
+---@field comments DiffComments? Where the comment goes instead of a Phabricator draft.
 
 ---Where a comment on the current window's lines goes.
 ---@return Hg.inline_comment_target?
@@ -2731,6 +2737,7 @@ local function resolve_inline_comment_context()
       -- pins to the commit itself
       is_new_file = on_left or session.parent_rev == session.commit.hash,
       live_buf = on_left and pair.is_live and pair.new_buf or nil,
+      comments = session.review and session.review.comments,
     }
   end
 
@@ -2763,8 +2770,14 @@ local function HgInlineComment(opts)
   local line1 = opts.line1
   local line2 = opts.count > 0 and opts.count or line1
   local line_length = line2 - line1
+  ---@type DiffCommentPlace
+  local place = { file = ctx.file_path, is_new_file = ctx.is_new_file, line1 = line1, line2 = line2 }
+  local existing = ctx.comments and ctx.comments.get(place)
 
   local comment_buf = vim.api.nvim_create_buf(false, true)
+  if existing then
+    vim.api.nvim_buf_set_lines(comment_buf, 0, -1, false, vim.split(existing, "\n"))
+  end
   vim.bo[comment_buf].buftype = "nofile"
   vim.bo[comment_buf].filetype = "markdown"
   vim.bo[comment_buf].swapfile = false
@@ -2784,7 +2797,12 @@ local function HgInlineComment(opts)
   })
   vim.wo[win].wrap = true
 
-  vim.cmd("startinsert")
+  if existing then
+    vim.cmd("normal! G")
+    vim.cmd("startinsert!")
+  else
+    vim.cmd("startinsert")
+  end
 
   local function submit_comment(content)
     get_commit(ctx.repo_root, ctx.rev, function(node, diff_number)
@@ -2841,6 +2859,10 @@ local function HgInlineComment(opts)
         end
       end)
 
+      if ctx.comments and (existing or content ~= "") then
+        return ctx.comments.set(place, content)
+      end
+
       if content == "" then
         vim.schedule(function()
           vim.notify("Comment cancelled", vim.log.levels.INFO)
@@ -2879,6 +2901,9 @@ local function HgPublishDrafts()
 
   -- from a diff split pane, :HgInlineComment drafts on the split's diff; publish there too
   local session = focused_diff_split()
+  if session and session.review and session.review.comments then
+    return session.review.send()
+  end
   if session and session.commit.diff then
     return publish((session.commit.diff:gsub("^D", "")), session.repo_root)
   end
@@ -4251,6 +4276,7 @@ local _is_setup = false
 return {
   ssl_state = SSL_STATE,
   ssl_commands = SSL_COMMANDS,
+  open_diff_split = open_diff_split,
   open_working_copy_diff_split = open_working_copy_diff_split,
   open_file_diff_split = open_file_diff_split,
   refresh_ssl = function()
