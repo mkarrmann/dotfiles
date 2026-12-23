@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+"""Open the diffs a Metamate session submitted, checked out, in Neovim.
+
+  session-review open [--prefix PREFIX] SESSION   check them out and show them;
+                                                  prints "NVIM PORT ROOT"
+  session-review load [--on D123] SESSION         the same data as JSON, for a
+                                                  refresh (nvim/lua/lib/session-review.lua)
+
+Metamate records the diffs each session submits. This takes the ones still open
+on Phabricator, groups them into stacks, and picks the stack you were reviewing
+(or --on's), else the one holding the newest. Each session gets its own
+workspace, ~/wt/review-<id>, with an fbsource or configerator worktree of
+~/checkout1's made when first needed, so reviewing one session never moves
+another's checkout. `wks done review-<id>` removes it.
+
+bin-macos/nvs-open (alt-e) reaches `open` through the host's nvs-control.
+Exits 3, with the reason on stderr, when the session has no open diffs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import getpass
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+HOME = Path.home()
+BIN = Path(__file__).resolve().parent
+ORIGIN = HOME / "checkout1"
+STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "session-review"
+
+SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+# Phabricator's repository callsigns, for the repos ~/checkout1 holds.
+REPOS = {"FBS": "fbsource", "CFHG": "configerator"}
+CLOSED = {"Abandoned", "Committed", "Reverted"}
+BATCH = 25  # meta phabricator.diff batch-get's limit
+
+NO_DIFFS = 3
+
+
+class ReviewError(Exception):
+    """Something to tell the person, without a traceback."""
+
+
+class NoOpenDiffs(ReviewError):
+    pass
+
+
+@dataclass(frozen=True)
+class SubmittedDiff:
+    """A diff the session submitted, as Phabricator has it now."""
+
+    number: str
+    seq: int  # when the session last touched it; larger is later
+    title: str
+    status: str
+    author: str
+    commit: str
+    repo: str
+
+
+@dataclass(frozen=True)
+class Commit:
+    node: str
+    parent: str
+    diff: str  # "" for a commit never submitted
+    author: str
+    title: str
+
+    @property
+    def id(self) -> str:
+        """What stays the same when the commit is amended or rebased."""
+        return self.diff or self.node
+
+
+@dataclass(frozen=True)
+class FileChange:
+    file: str
+    old_file: str | None
+    added: int
+    removed: int
+    # Hash of the changed lines alone, so a rebase that only moves them (or
+    # changes the lines around them) leaves it as it was.
+    key: str
+
+
+@dataclass(frozen=True)
+class StackEntry:
+    commit: Commit
+    # The entry this one sits on, when that is not the one listed before it.
+    on: str | None
+    # It sits on an older version of that entry than the one listed.
+    outdated: bool
+
+
+def progress(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+def run(cmd: Sequence[str], cwd: Path | None = None) -> str:
+    result = subprocess.run(
+        cmd,
+        cwd=cwd,
+        env={**os.environ, "HGPLAIN": "1"},
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    if result.returncode:
+        lines = result.stderr.strip().splitlines() or ["no output"]
+        raise ReviewError(f"{' '.join(cmd[:3])}: {lines[0]}")
+    return result.stdout
+
+
+# ── The session's diffs ──────────────────────────────────────────────
+
+
+def read_session(session: str) -> tuple[str, dict[str, int]]:
+    """The session's title, and its diffs with when it last touched each."""
+    data = json.loads(run(["agentcloudctl", "inspect", "-s", session, "--json"]))
+    numbers = {
+        entry["resource_id"]: int(entry.get("last_seen_seq") or 0)
+        for entry in data.get("artifact_registry") or []
+        if entry.get("resource_type") == "phabricator.diff"
+    }
+    return data.get("title") or session, numbers
+
+
+def describe_diffs(numbers: Mapping[str, int]) -> list[SubmittedDiff]:
+    def batch(chunk: Sequence[str]) -> list[SubmittedDiff]:
+        out = run(
+            [
+                "meta",
+                "phabricator.diff",
+                "batch-get",
+                f"--numbers={','.join(chunk)}",
+                "--version-spec=LATEST_INCLUDING_DRAFTS",
+                "--include=describe",
+                "--describe-columns=number,title,status,author,commit_hash,repository",
+                "--output=json",
+            ]
+        )
+        described = [row["describe"] for row in json.loads(out) if row.get("describe")]
+        return [
+            SubmittedDiff(
+                number=d["number"],
+                seq=numbers[d["number"]],
+                title=d.get("title") or "",
+                status=d.get("status") or "",
+                author=d.get("author") or "",
+                commit=d.get("commit_hash") or "",
+                repo=d.get("repository") or "",
+            )
+            for d in described
+        ]
+
+    ordered = sorted(numbers, key=lambda n: -numbers[n])
+    chunks = [ordered[i : i + BATCH] for i in range(0, len(ordered), BATCH)]
+    with ThreadPoolExecutor(8) as pool:
+        return [diff for found in pool.map(batch, chunks) for diff in found]
+
+
+# ── Stacks ───────────────────────────────────────────────────────────
+
+LOG_TEMPLATE = "{node}\\t{p1node}\\t{phabdiff}\\t{author|user}\\t{desc|firstline}\\n"
+
+
+def draft_ancestry(repo: Path, nodes: Sequence[str]) -> list[Commit]:
+    """`nodes` and every draft commit under them."""
+    revset = f"draft() & ::({'+'.join(nodes)})"
+    try:
+        out = run(["sl", "log", "-r", revset, "-T", LOG_TEMPLATE], cwd=repo)
+    except ReviewError:
+        # Submitted from another machine and not synced to this one yet.
+        run(["sl", "pull", *(arg for node in nodes for arg in ("-r", node))], cwd=repo)
+        out = run(["sl", "log", "-r", revset, "-T", LOG_TEMPLATE], cwd=repo)
+    return [Commit(*line.split("\t", 4)) for line in out.splitlines()]
+
+
+def arrange(commits: Iterable[Commit], newest_first: Sequence[str]) -> list[list[StackEntry]]:
+    """Group commits into stacks, each listed bottom to top.
+
+    `newest_first` is the commits the session submitted; the stack holding the
+    first comes first. Commits are matched by diff rather than by hash: a diff
+    amended without its children being restacked is still one stack, in which
+    the children sit on an outdated version of it.
+
+    Where a stack forks, the branch with the newest diff is listed whole and the
+    others follow it, each naming the entry it sits on.
+    """
+    by_node = {c.node: c for c in commits}
+    rank = {node: i for i, node in enumerate(newest_first)}
+    # One commit per diff: the version submitted last, else the one under the
+    # newest diff that has it.
+    chosen: dict[str, Commit] = {}
+    for tip in newest_first:
+        node = tip
+        while node in by_node:
+            commit = by_node[node]
+            if node in rank or commit.id not in chosen:
+                chosen[commit.id] = commit
+            node = commit.parent
+
+    parent_of: dict[str, str | None] = {}
+    for id_, commit in chosen.items():
+        below = by_node.get(commit.parent)
+        parent_of[id_] = below.id if below and below.id != id_ else None
+
+    def chain(id_: str) -> list[str]:
+        """From the bottom of the stack up to `id_`."""
+        seen: list[str] = []
+        at: str | None = id_
+        while at is not None and at not in seen:
+            seen.append(at)
+            at = parent_of[at]
+        return seen[::-1]
+
+    has_child = {p for p in parent_of.values() if p is not None}
+    newness = {id_: rank.get(c.node, len(rank)) for id_, c in chosen.items()}
+    heads = [id_ for id_ in chosen if id_ not in has_child] or list(chosen)
+    # Among heads sharing the newest diff, the longest chain is the main one.
+    heads.sort(key=lambda h: (min(newness[i] for i in chain(h)), -len(chain(h))))
+
+    stacks: dict[str, list[StackEntry]] = {}
+    placed: dict[str, str] = {}  # entry -> bottom of the stack it is in
+    for head in heads:
+        ids = chain(head)
+        bottom = next((placed[i] for i in ids if i in placed), ids[0])
+        entries = stacks.setdefault(bottom, [])
+        for id_ in ids:
+            if id_ in placed:
+                continue
+            under = parent_of[id_]
+            follows = entries[-1].commit.id if entries else None
+            outdated = under is not None and chosen[id_].parent != chosen[under].node
+            on = under if outdated or under != follows else None
+            entries.append(StackEntry(chosen[id_], on, outdated))
+            placed[id_] = bottom
+    return list(stacks.values())
+
+
+# ── What each commit changes ─────────────────────────────────────────
+
+
+def parse_diff(text: str) -> list[FileChange]:
+    """The files of a `sl diff --git -U0`, in path order."""
+    changes = []
+    for section in re.split(r"^diff --git ", text, flags=re.M)[1:]:
+        header, _, body = section.partition("\n")
+        # "a/PATH b/PATH": the halves are equal unless it is a rename or a copy,
+        # which name their paths below.
+        file = header[2 : 2 + (len(header) - 5) // 2]
+        old_file = None
+        added = removed = 0
+        digest = hashlib.sha256()
+        in_header = True
+        for line in body.splitlines():
+            if line.startswith("@@"):
+                in_header = False
+                continue
+            if in_header:
+                if match := re.match(r"(?:rename|copy) (from|to) (.*)", line):
+                    if match[1] == "from":
+                        old_file = match[2]
+                    else:
+                        file = match[2]
+                elif line.startswith(("index ", "--- ", "+++ ")):
+                    continue
+            else:
+                added += line.startswith("+")
+                removed += line.startswith("-")
+            digest.update(line.encode() + b"\n")
+        changes.append(FileChange(file, old_file, added, removed, digest.hexdigest()[:16]))
+    return sorted(changes, key=lambda c: c.file)
+
+
+# ── The checkout ─────────────────────────────────────────────────────
+
+
+def workspace(session: str) -> Path:
+    return HOME / "wt" / f"review-{session[:8]}"
+
+
+def ensure_worktree(session: str, repo: str, at: str) -> Path:
+    """The session's worktree of `repo`, made at commit `at` if it is new."""
+    path = workspace(session) / repo
+    STATE.mkdir(parents=True, exist_ok=True)
+    with (STATE / ".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not path.is_dir():
+            progress(f"Making {path}")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            label = path.parent.name
+            run(["sl", "worktree", "add", str(path), "--label", label], cwd=ORIGIN / repo)
+            run(["sl", "goto", at], cwd=path)
+    return path
+
+
+# ── Commands ─────────────────────────────────────────────────────────
+
+
+def load(session: str, want: str | None) -> dict[str, Any]:
+    title, numbers = read_session(session)
+    if not numbers:
+        raise NoOpenDiffs("this session has not submitted any diffs")
+    progress(f"Looking up {len(numbers)} diffs")
+    submitted = describe_diffs(numbers)
+    still_open = [d for d in submitted if d.status not in CLOSED]
+    if not still_open:
+        raise NoOpenDiffs("this session's diffs have all landed or been abandoned")
+
+    skipped = []
+    stacks: list[tuple[str, list[StackEntry]]] = []
+    by_repo: dict[str, list[SubmittedDiff]] = {}
+    for diff in still_open:
+        repo = REPOS.get(diff.repo)
+        if repo and diff.commit and (ORIGIN / repo).is_dir():
+            by_repo.setdefault(repo, []).append(diff)
+        else:
+            skipped.append({"diff": diff.number, "repo": diff.repo or "an unknown repo"})
+    for repo, diffs in by_repo.items():
+        nodes = [d.commit for d in diffs]
+        stacks += [(repo, s) for s in arrange(draft_ancestry(ORIGIN / repo, nodes), nodes)]
+    if not stacks:
+        if not skipped:
+            raise NoOpenDiffs("this session's open diffs have landed")
+        where = ", ".join(sorted({s["repo"] for s in skipped}))
+        raise NoOpenDiffs(
+            f"this session's open diffs are in {where}, which session-review cannot check out"
+        )
+
+    about = {d.number: d for d in still_open}
+
+    def newest(stack: tuple[str, list[StackEntry]]) -> int:
+        return max((about[e.commit.diff].seq for e in stack[1] if e.commit.diff in about), default=0)
+
+    stacks.sort(key=newest, reverse=True)
+    index = next((i for i, (_, s) in enumerate(stacks) if any(e.commit.id == want for e in s)), 0)
+    repo, entries = stacks.pop(index)
+
+    first = next((e.commit for e in entries if e.commit.diff in about), entries[0].commit)
+    path = ensure_worktree(session, repo, first.node)
+    progress(f"Reading {len(entries)} commits")
+
+    def entry_json(entry: StackEntry) -> dict[str, Any]:
+        commit = entry.commit
+        known = about.get(commit.diff)
+        text = run(["sl", "diff", "--git", "-U0", "-c", commit.node], cwd=path)
+        return {
+            "id": commit.id,
+            "diff": commit.diff or None,
+            "hash": commit.node[:12],
+            "parent": commit.parent[:12],
+            "title": known.title if known else commit.title,
+            "submitted": known is not None,
+            "mine": (known.author if known else commit.author) == getpass.getuser(),
+            "on": entry.on,
+            "outdated": entry.outdated,
+            "files": [asdict(change) for change in parse_diff(text)],
+        }
+
+    with ThreadPoolExecutor(8) as pool:
+        diffs_json = list(pool.map(entry_json, entries))
+    return {
+        "session": session,
+        "title": title,
+        "root": str(workspace(session)),
+        "repo_root": str(path),
+        "diffs": diffs_json,
+        "others": [
+            {
+                "diff": next(e.commit.diff for e in s if e.commit.diff in about),
+                "title": next(about[e.commit.diff].title for e in s if e.commit.diff in about),
+                "count": len(s),
+                "repo": r,
+                "newer": i < index,
+            }
+            for i, (r, s) in enumerate(stacks)
+        ],
+        "skipped": skipped,
+    }
+
+
+def show(session: str, prefix: str | None) -> str:
+    """Show the session's diffs in its nvim; returns "NVIM PORT ROOT"."""
+    directory = STATE / session
+    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        # What nvim/lua/lib/session-review.lua last had checked out.
+        at = json.loads((directory / "state.json").read_text()).get("at")
+    except (OSError, ValueError):
+        at = None
+    payload = load(session, at)
+    payload_file = directory / "payload.json"
+    payload_file.write_text(json.dumps(payload))
+
+    ensure = [str(BIN / "nvs-ensure"), *(["--prefix", prefix] if prefix else []), payload["root"]]
+    where = run(ensure).strip().splitlines()[-1]
+    _name, port, _root = where.split(" ", 2)
+    expr = f"luaeval('require(\"lib.session-review\").open_file(_A)', '{payload_file}')"
+    answer = run(["nvim", "--server", f"localhost:{port}", "--remote-expr", expr]).strip()
+    if answer != "ok":
+        raise ReviewError(f"nvim: {answer or 'no answer'}")
+    return where
+
+
+def session_id(text: str) -> str:
+    if not SESSION_ID.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"not a session id: {text}")
+    return text
+
+
+def main() -> int:
+    assert __doc__
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    open_ = commands.add_parser("open")
+    open_.add_argument("--prefix")
+    open_.add_argument("session", type=session_id)
+    load_ = commands.add_parser("load")
+    load_.add_argument("--on")
+    load_.add_argument("session", type=session_id)
+    args = parser.parse_args()
+    try:
+        if args.command == "open":
+            print(show(args.session, args.prefix))
+        else:
+            print(json.dumps(load(args.session, args.on)))
+    except ReviewError as error:
+        print(error, file=sys.stderr)
+        return NO_DIFFS if isinstance(error, NoOpenDiffs) else 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

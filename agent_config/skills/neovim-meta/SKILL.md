@@ -102,6 +102,19 @@ These are rendered by `hg ssl` itself (via the `{phabstatus}` Mercurial extensio
 
 **Gutter signs:** Automatic `+` (DiffAdd) and `_` (DiffDelete) signs, comparing buffer against `hg cat` of base revision, updated on save and debounced on text change.
 
+## Reviewing a Metamate Session's Diffs
+
+`alt-e` on a Metamate chat that submitted diffs opens them as a review tab (`bin/session-review`, `nvim/lua/lib/session-review.lua`): the stack in a panel on the left, and the usual side-by-side split. Moving to a diff checks out its commit (`sl goto`), so LSP, builds and edits see the code being read. An uncommitted edit that conflicts stops the move.
+
+| Key                        | Action                                                                                                                              |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `]d` / `[d`                | Check out and show the next/previous diff                                                                                           |
+| `]f` / `[f`                | Next/previous file                                                                                                                  |
+| `]v` / `[v`                | Mark the file viewed and go to the next one, in the next diff if need be / unmark it. A mark lasts until the file's changed lines do |
+| `<leader>hc`               | Comment on the line or selection, or edit the comment there. On someone else's diff, a Phabricator draft as usual                    |
+| `<leader>hC`               | Send the comments to the session as one message                                                                                      |
+| panel: `<CR>` `gx` `r` `?` | Go to what is on the line, open the diff on Phabricator, look for new versions, show the keys                                        |
+
 ## Phabricator Integration
 
 | Command/Action                      | Description                                                                                             |

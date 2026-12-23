@@ -132,7 +132,7 @@ cmd_done() {
   [[ -n "$label" ]] || die "usage: wks done <label> [--force] [--archive]"
   valid_label "$label"
   local root="$WT_ROOT/$label" repo st f name workdir
-  [[ -d "$root/fbsource" ]] || die "$root is not a wks workspace"
+  [[ -d "$root/fbsource" || -d "$root/configerator" ]] || die "$root is not a wks workspace"
 
   for repo in "${REPOS[@]}"; do
     [[ -d "$root/$repo" ]] || continue
