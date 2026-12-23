@@ -6,10 +6,14 @@
 #
 #   ping                  -> ok HOSTNAME
 #   ensure PREFIX PATH    -> ok SESSION PORT ROOT      (bin/nvs-ensure)
+#   review PREFIX ID      -> ok SESSION PORT ROOT      (bin/session-review, on a
+#                            Metamate session's diffs), or none MESSAGE when the
+#                            session has none to review
 #   anything that fails   -> err MESSAGE
 #
 # Anyone on the host can connect, as anyone can to the nvim servers themselves;
-# it starts nothing but an nvim, in a directory of yours.
+# it starts nothing but an nvim, in a directory of yours or in a new worktree of
+# your own diffs.
 set -uo pipefail
 
 script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
@@ -27,6 +31,14 @@ case "$verb" in
     else
       echo "err $(tail -n 1 <<< "$out")"
     fi
+    ;;
+  review)
+    out="$("$script_dir/session-review" open --prefix "$prefix" "$path" 2>&1)"
+    case $? in
+      0) echo "ok $(tail -n 1 <<< "$out")" ;;
+      3) echo "none $(tail -n 1 <<< "$out")" ;;
+      *) echo "err $(tail -n 1 <<< "$out")" ;;
+    esac
     ;;
   *) echo "err unknown request: $verb" ;;
 esac

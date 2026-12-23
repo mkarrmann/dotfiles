@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# nvs-review BASE PREFIX SESSION_ID [TITLE_B64]: the window for reviewing the
+# diffs a Metamate session submitted, opened by bin-macos/nvs-open.
+#
+# Asks the hub whose ports are forwarded to BASE.. here to check the diffs out
+# (nvs-control's `review`, bin/session-review), then attaches to their nvim.
+# Making the checkout takes several seconds the first time, so it happens in
+# this window, where it can be seen. On failure it says why and offers to try
+# again.
+set -uo pipefail
+
+base="${1:?usage: nvs-review BASE PREFIX SESSION_ID [TITLE_B64]}"
+prefix="${2:?usage: nvs-review BASE PREFIX SESSION_ID [TITLE_B64]}"
+session_id="${3:?usage: nvs-review BASE PREFIX SESSION_ID [TITLE_B64]}"
+title="$(printf '%s' "${4:-}" | base64 --decode 2>/dev/null)"
+
+while true; do
+  echo "Checking out the diffs of ${title:-$session_id} on $prefix..."
+  reply="$(nvs-control-request "$((base + 999))" "review $prefix $session_id" 600)"
+  read -r status name port _root <<< "$reply"
+  if [[ "$status" == ok ]]; then
+    exec nvs --port "$((base + port - 7000))" "$name"
+  fi
+  if [[ -n "$reply" ]]; then
+    echo "${reply#* }"
+  else
+    echo "No answer from $prefix. Is its tunnel on T connected?"
+  fi
+  read -r -p "Enter to try again, Ctrl-C to close. " || exit 1
+done

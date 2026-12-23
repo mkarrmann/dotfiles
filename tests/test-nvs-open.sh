@@ -73,6 +73,7 @@ read -r verb _rest <<< "\$2"
 case "\$verb" in
   ping) echo "ok \$(cat "$SIM/up/\$1")" ;;
   ensure) cat "$SIM/ensure" ;;
+  review) echo "review \$1 \$_rest" >> "$SIM/calls"; cat "$SIM/review" ;;
 esac
 EOF
 printf '#!/bin/bash\necho "arrange $*" >> "%s/calls"\n' "$SIM" > "$BIN/arrange-workspaces"
@@ -87,10 +88,18 @@ S1=11111111-1111-1111-1111-111111111111
 S2=22222222-2222-2222-2222-222222222222
 S3=33333333-3333-3333-3333-333333333333
 S4=44444444-4444-4444-4444-444444444444
+S5=55555555-5555-5555-5555-555555555555
+S6=66666666-6666-6666-6666-666666666666
+S7=77777777-7777-7777-7777-777777777777
+FTW=devvm36111.ftw0.facebook.com
 printf '{"attached_nodes":["%s"],"workspace":"/home/mkarrmann/checkout2/fbsource","title":"Fix it"}' "$CCO" > "$SIM/inspect/$S1.json"
 printf '{"attached_nodes":["%s"],"workspace":"/data/repos/fbsource","title":"On the OD"}' "$OD" > "$SIM/inspect/$S2.json"
 printf '{"attached_nodes":[],"workspace":"/tmp/agentcloud-1-workspace/x"}' > "$SIM/inspect/$S3.json"
 printf '{"attached_nodes":["%s"],"workspace":"/home/mkarrmann/wt/foo","title":"Worktree"}' "$CCO" > "$SIM/inspect/$S4.json"
+DIFFS='[{"resource_type":"artifacts.artifact","resource_id":"9"},{"resource_type":"phabricator.diff","resource_id":"D1"}]'
+printf '{"attached_nodes":["%s"],"workspace":"/tmp/agentcloud-1-workspace/x","title":"Two diffs","artifact_registry":%s}' "$OD" "$DIFFS" > "$SIM/inspect/$S5.json"
+printf '{"attached_nodes":[],"workspace":"/tmp/agentcloud-1-workspace/x","title":"In the cloud","artifact_registry":%s}' "$DIFFS" > "$SIM/inspect/$S6.json"
+printf '{"attached_nodes":["%s","%s"],"workspace":"/tmp/agentcloud-1-workspace/x","title":"On FTW","artifact_registry":%s}' "$OD" "$FTW" "$DIFFS" > "$SIM/inspect/$S7.json"
 
 desktop() {
   cat > "$SIM/windows.json" <<'EOF'
@@ -220,12 +229,12 @@ nvs_open
 check "exit" "$?" "1"
 check "message" "$(calls say)" "say Local ports 30000-30999 reach devvm36111.ftw0.facebook.com, not $CCO; the hub blocks in nvs-open and startup-windows disagree.;"
 
-echo "9. a session in Metamate's cloud is refused with a reason"
+echo "9. a session in Metamate's cloud with no diffs is refused with a reason"
 desktop
 echo "https://agentcloud.internalmeta.com/$S3" > "$SIM/url"
 nvs_open
 check "exit" "$?" "1"
-check "message" "$(calls say)" "say This session runs in Metamate's cloud, which has no machine to open in Neovim. Sessions on a devserver or an OnDemand open with alt-e.;"
+check "message" "$(calls say)" "say This session runs in Metamate's cloud and has submitted no diffs, so there is nothing to open in Neovim.;"
 check "nothing moved" "$(calls 'move|ghostty')" ""
 
 echo "10. a focused window that is neither Metamate's nor a terminal this opened is refused"
@@ -259,6 +268,73 @@ echo "https://agentcloud.internalmeta.com/$S2" > "$SIM/url"
 nvs_open
 check "exit" "$?" "0"
 check "the new terminal is in workspace 7 with it" "$(ws_of 14) $(ws_of 10)" "7 7"
+
+echo "12. a session with a scratch folder opens the diffs it submitted, on the primary hub"
+desktop
+rm -f "$STATE/terminals.tsv"
+echo "https://agentcloud.internalmeta.com/$S5" > "$SIM/url"
+nvs_open
+check "exit" "$?" "0"
+check "one window, that checks them out itself" "$(calls ghostty | sed -E 's/ [A-Za-z0-9+\/=]+;$/ B64;/')" \
+  "ghostty CCO-wt-review-55555555 | $REPO/bin-macos/nvs-review 30000 CCO $S5 B64;"
+check "the title it carries" "$(calls ghostty | sed -E 's/.* ([A-Za-z0-9+\/=]+);$/\1/' | base64 -d)" "Two diffs"
+check "beside the session's window, focused" "$(ws_of 14) $(cat "$SIM/focused")" "1 14"
+check "no refresh on top, no folder's changes" "$(calls review)$(cat "$SIM/nvim" 2>/dev/null)" ""
+
+echo "12b. the same session again: focused, and brought up to date"
+echo 10 > "$SIM/focused"
+: > "$SIM/calls"
+echo "ok CCO-wt-review-55555555 7003 /home/mkarrmann/wt/review-55555555" > "$SIM/review"
+nvs_open
+check "exit" "$?" "0"
+check "nothing opened, the terminal focused" "$(calls ghostty)|$(cat "$SIM/focused")" "|14"
+check "asked for the latest versions" "$(calls review)" "review 30999 CCO $S5;"
+
+echo "12c. a refresh that fails says why, with the terminal still focused"
+echo 10 > "$SIM/focused"
+: > "$SIM/calls"
+echo "none this session's diffs have all landed or been abandoned" > "$SIM/review"
+nvs_open
+check "exit" "$?" "1"
+check "message" "$(calls say)" "say Could not bring the diffs up to date: this session's diffs have all landed or been abandoned;"
+check "focused" "$(cat "$SIM/focused")" "14"
+
+echo "12d. pressed in the review: back to its session's window"
+echo 14 > "$SIM/focused"
+: > "$SIM/calls"
+nvs_open
+check "the session's window focused" "$(cat "$SIM/focused")|$(calls 'ghostty|review')" "10|"
+
+echo "13. a session in Metamate's cloud opens its diffs too"
+desktop
+echo "https://agentcloud.internalmeta.com/$S6" > "$SIM/url"
+nvs_open
+check "exit" "$?" "0"
+check "on the primary hub" "$(calls ghostty | cut -d ' ' -f 1-7)" "ghostty CCO-wt-review-66666666 | $REPO/bin-macos/nvs-review 30000 CCO $S6"
+
+echo "14. a session using the other hub gets them there"
+desktop
+echo "$FTW" > "$SIM/up/31999"
+echo "https://agentcloud.internalmeta.com/$S7" > "$SIM/url"
+nvs_open
+check "exit" "$?" "0"
+check "on FTW" "$(calls ghostty | cut -d ' ' -f 1-7)" "ghostty FTW-wt-review-77777777 | $REPO/bin-macos/nvs-review 31000 FTW $S7"
+
+echo "15. the review window attaches once the diffs are checked out, and says why when they are not"
+desktop
+printf '#!/bin/bash\necho "nvs $*" >> "%s/calls"\n' "$SIM" > "$BIN/nvs" && chmod +x "$BIN/nvs"
+review_window() {
+  env -i HOME="$SANDBOX/home" PATH="$BIN:/usr/bin:/bin" "$REPO/bin-macos/nvs-review" 30000 CCO "$S5" "$(printf 'Two diffs' | base64)" </dev/null 2>/dev/null
+}
+echo "ok CCO-wt-review-55555555 7003 /home/mkarrmann/wt/review-55555555" > "$SIM/review"
+check "says what it is doing" "$(review_window)" "Checking out the diffs of Two diffs on CCO..."
+check "attaches through the tunnel" "$(calls nvs)" "nvs --port 30003 CCO-wt-review-55555555;"
+echo "err sl worktree add: no space left" > "$SIM/review"
+: > "$SIM/calls"
+check "the reason it could not" "$(review_window | sed -n 2p)" "sl worktree add: no space left"
+rm -f "$SIM/up/30999"
+check "a tunnel that is down" "$(review_window | sed -n 2p)" "No answer from CCO. Is its tunnel on T connected?"
+check "nothing attached" "$(calls nvs)" ""
 
 if (( fails )); then
   echo "nvs-open tests: $fails failure(s)"

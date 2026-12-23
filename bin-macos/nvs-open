@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# nvs-open: open the focused Metamate session's working copy in Neovim, on
-# whatever machine the session runs, next to the session's window.
+# nvs-open: open the focused Metamate session's work in Neovim, next to the
+# session's window: its working copy, on whatever machine the session runs, or,
+# for a session without one, the diffs it submitted.
 #
 #   nvs-open                         the session in the focused Metamate window
 #   nvs-open --session ID            that session
@@ -13,8 +14,11 @@
 #      comes from bin-macos/chrome-window-url. Pressed in a terminal it opened,
 #      it goes back to that terminal's Metamate window instead.
 #   2. Asks Metamate where it runs: `agentcloudctl inspect` names the machine
-#      and folder. A session with no machine runs in Metamate's cloud, which
-#      nothing here can reach; it says so and stops.
+#      and folder. A session with no machine (it runs in Metamate's cloud) or
+#      with a scratch folder (/tmp/agentcloud-*, what new chats get) has nothing
+#      to open there. If it submitted diffs, a hub checks them out to review
+#      (bin/session-review), in a window of bin-macos/nvs-review. If not, and
+#      it has no machine, this says so and stops.
 #   3. Finds the workspace's terminal, or opens it:
 #      - On a hub devserver (CCO, FTW), through the hub's tunnel window on T
 #        (bin-macos/nvs-tunnels --range forwards its 7000-7999 to 30000 or
@@ -27,9 +31,10 @@
 #   4. Opens a new terminal in the workspace the session's window is in, and
 #      focuses it. A terminal already open is focused where it is. No window is
 #      moved and no workspace made.
-#   5. A new terminal starts with what the session changed (its draft commits
-#      and uncommitted edits) in nvim's quickfix list
-#      (nvim/lua/lib/session-changes.lua).
+#   5. A new terminal on a working copy starts with what the session changed
+#      (its draft commits and uncommitted edits) in nvim's quickfix list
+#      (nvim/lua/lib/session-changes.lua). A review already open is brought up
+#      to date with the diffs' latest versions.
 #
 # One run at a time: a press while one runs is ignored. State and log:
 # ~/.local/state/nvs-open/{terminals.tsv,log}.
@@ -40,7 +45,7 @@ PATH="$PATH:$HOME/bin:/opt/homebrew/bin:/usr/local/bin"
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 STATE_DIR="${NVS_OPEN_STATE_DIR:-$HOME/.local/state/nvs-open}"
-# host <TAB> path <TAB> terminal window id <TAB> Metamate window id
+# host <TAB> path, or review:SESSION <TAB> terminal window id <TAB> Metamate window id
 TERMINALS_FILE="$STATE_DIR/terminals.tsv"
 LOG_FILE="$STATE_DIR/log"
 LOCK_DIR="$STATE_DIR/run.lock"
@@ -145,20 +150,31 @@ fi
 
 # ── 2. Where it runs ──────────────────────────────────────────────────
 
+primary_fqdn="$("$SCRIPT_DIR/../bin/omnigent-server-url" --primary 2>/dev/null || true)"
+standby_fqdn="$("$SCRIPT_DIR/../bin/omnigent-server-url" --standby 2>/dev/null || true)"
+review=false
+
 if [[ -n "$session_id" ]]; then
   inspect="$(agentcloudctl inspect -s "$session_id" --json 2>/dev/null)" || die "agentcloudctl inspect failed for $session_id"
   host="$(jq -r '(.attached_nodes // [])[0] // empty' <<< "$inspect")"
   path="$(jq -r '.workspace // empty' <<< "$inspect")"
   session_title="$(jq -r '.title // empty' <<< "$inspect")"
-  [[ -n "$host" ]] || die "This session runs in Metamate's cloud, which has no machine to open in Neovim. Sessions on a devserver or an OnDemand open with alt-e."
-  [[ "$path" == /* ]] || die "Session $session_id on $host has no folder ($path)."
+  if [[ -z "$host" || "$path" == /tmp/agentcloud-* ]] &&
+    [[ -n "$primary_fqdn" ]] &&
+    jq -e 'any(.artifact_registry[]?; .resource_type == "phabricator.diff")' <<< "$inspect" >/dev/null; then
+    review=true
+    # On a hub the session already uses, else the primary.
+    host="$(jq -r --arg p "$primary_fqdn" --arg s "$standby_fqdn" \
+      '[(.attached_nodes // [])[] | select(. == $p or . == $s)][0] // $p' <<< "$inspect")"
+    path="review:$session_id"
+  fi
+  [[ -n "$host" ]] || die "This session runs in Metamate's cloud and has submitted no diffs, so there is nothing to open in Neovim."
+  [[ "$path" == /* || "$review" == true ]] || die "Session $session_id on $host has no folder ($path)."
 fi
 [[ -n "$host" && -n "$path" ]] || die "usage: nvs-open [--session ID | --host FQDN --path PATH]"
 echo "session=${session_id:-none} host=$host path=$path"
 
 workspaces_json="$("$SCRIPT_DIR/workspaces" --json 2>/dev/null || echo '{"workspaces":[]}')"
-primary_fqdn="$("$SCRIPT_DIR/../bin/omnigent-server-url" --primary 2>/dev/null || true)"
-standby_fqdn="$("$SCRIPT_DIR/../bin/omnigent-server-url" --standby 2>/dev/null || true)"
 
 # Session-name prefix: the hubs' own (CCO, FTW), else the short hostname.
 prefix="$(jq -r --arg h "$host" '[.workspaces[] | select(.host == $h) | .nvsSession | split("-")[0]][0] // empty' <<< "$workspaces_json")"
@@ -216,12 +232,13 @@ window_exists "$nvim_wid" || nvim_wid=""
 new_terminal=false
 local_port=""
 session=""
+# Where this host's nvims are forwarded to here, when it is a hub.
+base=30000
+[[ "$host" == "$primary_fqdn" ]] || base=31000
+control_port=$((base + 999))
 
 if [[ -z "$nvim_wid" ]]; then
   if [[ "$host" == "$primary_fqdn" || "$host" == "$standby_fqdn" ]]; then
-    base=30000
-    [[ "$host" == "$primary_fqdn" ]] || base=31000
-    control_port=$((base + 999))
     reply="$(nvs-control-request "$control_port" ping 5)"
     if [[ "$reply" != ok\ * ]]; then
       if ! pgrep -f "nvs-tunnels $(re_escape "$host") .*--range $base( |$)" >/dev/null 2>&1; then
@@ -232,15 +249,22 @@ if [[ -z "$nvim_wid" ]]; then
     answered="${reply#ok }"
     [[ "${answered%%.*}" == "${host%%.*}" ]] ||
       die "Local ports $base-$control_port reach $answered, not $host; the hub blocks in nvs-open and startup-windows disagree."
-    # nvs-ensure can wait 30s for its lock, 20s on sl root and 10s for the nvim.
-    reply="$(nvs-control-request "$control_port" "ensure $prefix $path" 90)"
-    [[ "$reply" == ok\ * ]] || die "$host: ${reply:-no answer from nvs-control}"
-    read -r _ok session port root <<< "$reply"
-    local_port=$((base + port - 7000))
-    echo "nvim: $session on $host:$port (localhost:$local_port), root $root"
+    if [[ "$review" == true ]]; then
+      # What bin/session-review's workspace is called by bin/nvs-ensure.
+      session="$prefix-wt-review-${session_id:0:8}"
+      attach="$SCRIPT_DIR/nvs-review $base $prefix $session_id $(b64 "${session_title:-$session_id}")"
+    else
+      # nvs-ensure can wait 30s for its lock, 20s on sl root and 10s for the nvim.
+      reply="$(nvs-control-request "$control_port" "ensure $prefix $path" 90)"
+      [[ "$reply" == ok\ * ]] || die "$host: ${reply:-no answer from nvs-control}"
+      read -r _ok session port root <<< "$reply"
+      local_port=$((base + port - 7000))
+      echo "nvim: $session on $host:$port (localhost:$local_port), root $root"
+      attach="nvs --port $local_port $session"
+    fi
     nvim_wid="$(ghostty_window_with_title "^$(re_escape "$session")( |$)")"
     if [[ -z "$nvim_wid" ]]; then
-      nvim_wid="$(new_ghostty_window "$session" "nvs --port $local_port $session")" ||
+      nvim_wid="$(new_ghostty_window "$session" "$attach")" ||
         die "Could not open a Ghostty window for $session"
       new_terminal=true
     fi
@@ -271,6 +295,18 @@ sleep "${NVS_OPEN_REFOCUS_DELAY:-0.4}"
   aerospace focus --window-id "$nvim_wid" || true
 
 # ── 5. What the session changed ──────────────────────────────────────
+
+if [[ "$review" == true ]]; then
+  # A new terminal asks for the diffs itself (bin-macos/nvs-review).
+  if [[ "$new_terminal" == false ]]; then
+    reply="$(nvs-control-request "$control_port" "review $prefix $session_id" 120)"
+    [[ -n "$reply" ]] || reply="err no answer from $prefix; is its tunnel on T connected?"
+    echo "refresh: $reply"
+    [[ "$reply" == ok\ * ]] || die "Could not bring the diffs up to date: ${reply#* }"
+  fi
+  exit 0
+fi
+
 # On another machine, bin/nvs-attach lists them as it attaches.
 
 changes_lua="$SCRIPT_DIR/../nvim/lua/lib/session-changes.lua"
