@@ -45,6 +45,7 @@ through `agentcloudctl` and the Skills SDK, its supported scripting surfaces
 |---|---|
 | `bin/mm-checkout` | `list`: each place's threads, commit and uncommitted count; `new PLACE\|auto`: start a thread in that checkout. Places come from `bin-macos/workspaces`. |
 | `bin/session-review` + `nvim/lua/lib/session-review.lua` | Review the diffs a session submitted (Metamate records them in `artifact_registry`), checked out one commit at a time in its own worktree. `alt-e` on the Mac opens it for any session without a working copy. |
+| `agent_config/skills/session-review` | Tells any agent to submit and point Matt at `alt-e` when he wants to review, and how to handle the comments that come back. |
 | `agent_config/skills/metamate-checkouts` | Teaches any agent (in a chat, on the phone, in Slack) to place work with `mm-checkout`. |
 | `bin/metamate-skills-sync` | Keeps `agent_config/skills` installed in Metamate settings (create, install, revise, set-stable, uninstall), less `agent_config/skills-metamate-skip.list`, with `agent_config/skills-metamate` replacing same-named skills. State in `~/.local/state/metamate-skills/state.json`. |
 | `agent_config/skills-metamate/phabricator-diff-watch` | Prefer Metamate's [Automatically watch diffs](https://agentcloud.internalmeta.com/?overlay=store&experiment=signals-watch) in new chats. Check every submitted diff for CI, human feedback, AI Diff Review and Arctic Spotlight. Use session event subscriptions only where the platform isn't watching. |
