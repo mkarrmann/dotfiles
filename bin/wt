@@ -143,7 +143,9 @@ rm_one() {
     fi
   fi
 
-  ( cd "$MAIN" && sl worktree remove -y "$path" )
+  local remove=(sl worktree remove -y)
+  [[ "$force" != "1" ]] || remove+=(--force)
+  ( cd "$MAIN" && "${remove[@]}" "$path" )
   echo "Removed $path"
 }
 

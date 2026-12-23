@@ -163,7 +163,9 @@ cmd_done() {
 
   for repo in "${REPOS[@]}"; do
     [[ -d "$root/$repo" ]] || continue
-    ( cd "$HOME/checkout1/$repo" && sl worktree remove -y "$root/$repo" >/dev/null )
+    local remove=(sl worktree remove -y)
+    [[ "$force" != true ]] || remove+=(--force)
+    ( cd "$HOME/checkout1/$repo" && "${remove[@]}" "$root/$repo" >/dev/null )
     echo "wks: removed $root/$repo"
   done
   rm -f "$root/AGENTS.md" "$root/CLAUDE.md" "$root/.claude/skills"  # .claude/skills: from before
