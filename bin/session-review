@@ -37,6 +37,7 @@ from typing import Any
 HOME = Path.home()
 BIN = Path(__file__).resolve().parent
 ORIGIN = HOME / "checkout1"
+LUA_MODULE = BIN.parent / "nvim/lua/lib/session-review.lua"
 STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "session-review"
 
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -46,6 +47,14 @@ CLOSED = {"Abandoned", "Committed", "Reverted"}
 BATCH = 25  # meta phabricator.diff batch-get's limit
 
 NO_DIFFS = 3
+
+# Loads the module from this checkout: ~/.config/nvim links each lib file on its
+# own, so a host that has pulled but not run sync.sh would not find it by name.
+SHOW_LUA = (
+    '(function(a) local name = "lib.session-review"'
+    " package.loaded[name] = package.loaded[name] or dofile(a[1])"
+    " return package.loaded[name].open_file(a[2]) end)(_A)"
+)
 
 
 class ReviewError(Exception):
@@ -407,7 +416,7 @@ def show(session: str, prefix: str | None) -> str:
     ensure = [str(BIN / "nvs-ensure"), *(["--prefix", prefix] if prefix else []), payload["root"]]
     where = run(ensure).strip().splitlines()[-1]
     _name, port, _root = where.split(" ", 2)
-    expr = f"luaeval('require(\"lib.session-review\").open_file(_A)', '{payload_file}')"
+    expr = f"luaeval('{SHOW_LUA}', ['{LUA_MODULE}', '{payload_file}'])"
     answer = run(["nvim", "--server", f"localhost:{port}", "--remote-expr", expr]).strip()
     if answer != "ok":
         raise ReviewError(f"nvim: {answer or 'no answer'}")
