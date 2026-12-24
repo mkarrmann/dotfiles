@@ -1,5 +1,9 @@
 # T3 Code over Omnigent
 
+The Omnigent provider is off since 2026-12-24 (`t3code/settings.json`): new
+threads run T3 Code's own Claude and Codex, outside Omnigent. Everything below
+stays installed; turn "Omnigent" back on in Settings to use it.
+
 T3 Code is a UI over the Omnigent sessions on the hub candidates. Omnigent still
 owns every session: harness, TUI, policies, watcher wakeups, the Google Chat
 bridge. T3 Code reaches it through `bin/omnigent-opencode`
@@ -32,8 +36,8 @@ session behind a thread likewise runs on that host.
   registers the "Omnigent" provider in the shared settings (see "Settings in the
   dotfiles"), to which it links `~/.t3-workspaces/checkouts`', removes the
   ACP providers `bin/omnigent-acp` used to be, turns off T3
-  Code's built-in Codex and Claude (they bypass Omnigent; re-enabling one in
-  Settings sticks), adds every `~/checkoutN` as a project, named after its host
+  Code's built-in Codex and Claude (they bypass Omnigent) where the settings don't say (turning any provider on or
+  off in Settings sticks), adds every `~/checkoutN` as a project, named after its host
   (`checkout1 · cco`, so the windows can tell CCO's from FTW's), installs the
   provider's runtime (`uv sync` of `services/omnigent-opencode`), and enables `t3@checkouts` (`systemd/t3@.service`,
   `bin/t3-workspace-serve`) once. It also retires the server per checkout this

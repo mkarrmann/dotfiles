@@ -35,7 +35,8 @@ Either way each window's new threads start in its own workspace's project
      settings (T3 Code's OpenCode driver; each Omnigent agent is a model
      group in it), keeping every other setting, by its bare name, which T3
      Code finds on PATH (~/bin on every host), as the shared file cannot hold
-     one host's home. It removes the ACP providers it registered before
+     one host's home. Whether it is on is the settings' to say once they do; it
+     starts on. It removes the ACP providers it registered before
      (bin/omnigent-acp, retired). It also turns off T3 Code's
      built-in Codex and Claude, which would run outside Omnigent, unless the
      settings already configure them. The desktop gets the same in the T3
@@ -367,6 +368,8 @@ def merge_settings(path: Path, command: str) -> bool:
     settings = read_settings(path)
     instances = settings.setdefault("providerInstances", {})
     wanted = provider_instances(command)
+    if "enabled" in instances.get(PROVIDER, {}):
+        wanted[PROVIDER]["enabled"] = instances[PROVIDER]["enabled"]
     builtins = {key: {"driver": key, "enabled": False} for key in BUILTIN_PROVIDERS if key not in instances}
     retired = [key for key in RETIRED_PROVIDERS if key in instances]
     if not builtins and not retired and all(instances.get(key) == value for key, value in wanted.items()):

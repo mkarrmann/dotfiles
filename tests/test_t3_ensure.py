@@ -240,6 +240,16 @@ class T3EnsureTest(unittest.TestCase):
         self.assertEqual(settings["providerInstances"]["codex"], {"driver": "codex"})
         self.assertIn("omnigent", settings["providerInstances"])
 
+    def test_an_omnigent_provider_turned_off_stays_off(self):
+        self.run_ensure()
+        shared = self.dotfiles / "t3code/settings.json"
+        settings = json.loads(shared.read_text())
+        settings["providerInstances"]["omnigent"].update(enabled=False, config={"binaryPath": "stale"})
+        shared.write_text(json.dumps(settings))
+        self.run_ensure()
+        omnigent = self.settings("checkouts")["providerInstances"]["omnigent"]
+        self.assertEqual((omnigent["enabled"], omnigent["config"]["binaryPath"]), (False, "omnigent-opencode"))
+
     def test_the_retired_acp_providers_are_removed(self):
         path = self.home / ".t3-workspaces/checkouts/userdata/settings.json"
         path.parent.mkdir(parents=True)
