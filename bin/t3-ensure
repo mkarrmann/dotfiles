@@ -115,16 +115,16 @@ WORK_SERVER = "checkouts"  # bin/t3-workspace-serve, bin/t3-pairing-tokens
 # project, workspace 1's (bin-macos/workspaces).
 MAC_SERVER = "local"
 MAC_PROJECTS = (Path.home() / "dotfiles",)
-# Step 1's t3 CLI, from https://github.com/pingdotgg/t3code/releases/tag/v0.1.13,
+# Step 1's t3 CLI, from https://github.com/pingdotgg/t3code/releases/tag/v0.1.17,
 # the release omnigent_config/t3-desktop-app.env pins the desktop app to. Each
 # checksum is the archive's line in that release's SHA256SUMS (GitHub's asset
 # digests agree), keyed by install.sh's <os>-<arch>. Bump the version and every
 # checksum together; init.sh then upgrades each host to it (step 1).
-T3_CLI_VERSION = "0.1.13"
+T3_CLI_VERSION = "0.1.17"
 T3_CLI_SHA256 = {
-    "linux-x64": "64e0f8446d3f618b157d4e5a0a6808ab3c8bf1a1b3e44eab3100e554be05e5d7",
-    "linux-arm64": "c553c17db07030d032808989427db5022bf04027ebcec2218c69fb1a5fa1377f",
-    "darwin-arm64": "d83b2e1ef9557e12f340a7299646203cdcdd5ee0af3272e6922c26410cfef396",
+    "linux-x64": "bf4f5fb427ccc44d980f67884252febc8f34f5902ac07734c1cac2b2b33f332e",
+    "linux-arm64": "16e3f22dcad0a3263d8c8908961ab085a7ccdfcbc69abd9400f262a7def0f931",
+    "darwin-arm64": "602fd5e77515e30f04c9f1b08b7e2ea6f4a1cd8a32b4f375d0d669dd030f8cec",
 }
 T3_RELEASES = "https://github.com/pingdotgg/t3code/releases/download"
 T3_HOME = Path(os.environ.get("T3CODE_HOME") or Path.home() / ".t3").absolute()

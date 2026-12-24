@@ -48,7 +48,8 @@ session behind a thread likewise runs on that host.
   on a devserver: its own fetch goes neither through the proxy nor with the
   client certificate `~/.curlrc` gives curl, so it fails on `getaddrinfo
   ENOTFOUND github.com`, `with-proxy` or not. The previous version is
-  deleted once nothing runs it.
+  deleted once nothing runs it. Then run `t3code/generate-client-defaults
+  VERSION` (see "Settings in the dotfiles").
 - `t3@checkouts` listens on `127.0.0.1:T3_PORT`. `bin-macos/nvs-tunnels`
   forwards it to the Mac once per candidate, on `T3_PRIMARY_TUNNEL_PORT`
   or `T3_STANDBY_TUNNEL_PORT` (`omnigent_config/topology.env`); every
@@ -223,7 +224,7 @@ T3 Code has two kinds of settings, kept two ways:
   keeps them in its page's localStorage and the desktop app in
   `~/.t3/userdata/client-settings.json`; neither can be a symlink. `bin/t3-client-settings`
   syncs them with `t3code/client-settings.json`, which holds only what differs
-  from 0.1.6's defaults (`t3code/client-settings.defaults.json`; regenerate with
+  from the pinned version's defaults (`t3code/client-settings.defaults.json`; regenerate with
   `t3code/generate-client-defaults VERSION` when the pin moves). Each run takes
   what changed in any window or the desktop app since its last run, writes the
   file, and puts the result in every window (reloading the ones it changed);
