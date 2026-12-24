@@ -20,13 +20,6 @@ Either way each window's new threads start in its own workspace's project
      cannot reach GitHub on a devserver, as its own fetch neither goes through
      the proxy nor carries the client certificate that ~/.curlrc gives curl.
      Only hosts with a pinned checksum install; the rest keep what they have;
- 1b. serves mkarrmann/t3code's web client (T3_FORK_CLIENT; the fork's
-     README) when one is pinned for the installed version: upstream's install
-     of it copied to ~/.t3/runtime/fork/TAG with that client, checked against
-     the pin, in place of its client/ (the t3 program serves the client/
-     beside it), and ~/.local/bin/t3 linked to the copy. Without a pin, or
-     without upstream's install under ~/.t3/runtime/versions, the client is
-     upstream's: a link to a copy is put back on upstream's install;
   2. links the server's settings, ~/.t3-workspaces/NAME/userdata/
      settings.json, to t3code/settings.json in the dotfiles, which every
      server shares: T3 Code saves through the link and reloads the file when
@@ -68,9 +61,8 @@ Either way each window's new threads start in its own workspace's project
      them. Their state (~/.t3-workspaces/X) is left where it is;
   6. enables and starts t3@NAME (systemd/t3@.service, bin/t3-workspace-serve)
      when it is not enabled yet, and restarts it when it runs a t3 other than
-     the installed one, as after step 1 upgrades it or step 1b links the
-     fork's client (or a `t3 update`); on the Mac it restarts launchd's
-     t3-local on the same condition. Otherwise a running server is never
+     the installed one, as after step 1 upgrades it (or a `t3 update`); on the
+     Mac it restarts launchd's t3-local on the same condition. Otherwise a running server is never
      restarted;
   7. adds each of its directories as a project of the server unless it
      already is one. A project the server bootstrapped itself would count as a
@@ -79,9 +71,8 @@ Either way each window's new threads start in its own workspace's project
      cco": every window lists both candidates' projects, and a name is all a
      project row shows (T3 Code marks only the other server's copy, with an
      icon). A name changed in the UI is put back on the next run.
-  8. deletes the t3 installs under ~/.t3/runtime that the installed t3 no longer
-     needs: every version and fork copy but its own and upstream's install of its
-     version. One a running t3 still uses waits for a later run.
+  8. deletes the t3 installs under ~/.t3/runtime other than the installed one.
+     One a running t3 still uses waits for a later run.
 
 The Mac's workspace windows pair on their own: bin-macos/nvs-tunnels has
 bin/t3-pairing-tokens mint tokens in its session, and startup-windows opens a
@@ -136,22 +127,11 @@ T3_CLI_SHA256 = {
     "darwin-arm64": "d83b2e1ef9557e12f340a7299646203cdcdd5ee0af3272e6922c26410cfef396",
 }
 T3_RELEASES = "https://github.com/pingdotgg/t3code/releases/download"
-# Step 1b's web client from https://github.com/mkarrmann/t3code, a fork carrying
-# a few web-only patches (its README lists them), by the t3 version it is built
-# for: the release tag and the sha256 of its t3-client-<version>.tar.gz (the
-# release notes and its .sha256 asset agree). A version without one serves
-# upstream's own client; bump it with T3_CLI_VERSION once the fork's workflow
-# has built the new version.
-T3_FORK_RELEASES = "https://github.com/mkarrmann/t3code/releases/download"
-T3_FORK_CLIENT: dict[str, tuple[str, str]] = {
-    "0.1.7": ("mk-0.1.7-727c97b", "e6dc59a90cd6ed21ec5ef1b10c53a7c9b6706dc1827e3e08960fcd2f1b1833b4"),
-    "0.1.9": ("mk-0.1.9-c42be6d", "9355c190498f02c20eed2bb0525e44e90308127caa1d0d44fb4d44b09d49b3cf"),
-    "0.1.10": ("mk-0.1.10-c42be6d", "feae3349f7d0621a9f252fd77eff3028014a295f219a74c2b7993d2f3e24c01e"),
-    "0.1.11": ("mk-0.1.11-c42be6d", "ba1c3be4ecbcafb21ccc2034e84b37328093e585fd2870b356e71f0e865e4bf3"),
-    "0.1.13": ("mk-0.1.13-c42be6d", "cb24ba2598b221249cd920269407ad645d89e5e283f8d62a4448f7d9d995fa36"),
-}
 T3_HOME = Path(os.environ.get("T3CODE_HOME") or Path.home() / ".t3").absolute()
 T3_BIN_DIR = Path.home() / ".local/bin"
+# Under T3_HOME/runtime. fork/ holds the patched copies earlier t3-ensures
+# served; TODO: drop it once every host has upgraded past 0.1.13.
+INSTALL_GROUPS = ("versions", "fork")
 PROJECT_ADD_ATTEMPTS = 30
 VERSION = re.compile(r"\d+(?:\.\d+)+")
 PROVIDER = "omnigent"
@@ -249,51 +229,6 @@ def install_t3(version: str, checksums: dict[str, str], t3_home: Path, bin_dir: 
         finally:
             shutil.rmtree(staging, ignore_errors=True)
     return link_t3(version_dir / "t3", t3_home, bin_dir)
-
-
-def install_fork_client(version: str, pins: dict[str, tuple[str, str]], t3_home: Path, bin_dir: Path) -> Path | None:
-    """Step 1b: upstream's install of VERSION (step 1's) copied to
-    T3_HOME/runtime/fork/TAG with the fork's web client, checked against PINS, in
-    place of its client/ -- the t3 program serves the client/ beside it -- and
-    BIN_DIR/t3 linked to that copy. Returns the link; None, changing nothing, when
-    upstream's install of VERSION is not there, or when PINS has no client for it
-    and BIN_DIR/t3 is not a fork copy, which it is otherwise linked back from."""
-    pin = pins.get(version)
-    official = t3_home / "runtime/versions" / version
-    if not (official / ".install-complete").is_file():
-        return None
-    if pin is None:
-        link = bin_dir / "t3"
-        if link.exists() and (t3_home / "runtime/fork").resolve() in link.resolve().parents:
-            return link_t3(official / "t3", t3_home, bin_dir)
-        return None
-    tag, expected = pin
-    archive = f"t3-client-{version}.tar.gz"
-    fork_dir = t3_home / "runtime/fork" / tag
-    marker = fork_dir / ".install-complete"
-    if not (marker.is_file() and marker.read_text().strip() == tag):
-        fork_dir.parent.mkdir(parents=True, exist_ok=True)
-        staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=fork_dir.parent))
-        try:
-            download = staging / archive
-            if subprocess.run(["curl", "-fsSL", "-o", str(download), f"{T3_FORK_RELEASES}/{tag}/{archive}"]).returncode != 0:
-                raise SystemExit(f"[t3-ensure] ERROR: could not download {tag}'s {archive}")
-            if sha256(download) != expected:
-                raise SystemExit(f"[t3-ensure] ERROR: checksum mismatch for {tag}'s {archive}; not installing it")
-            runtime = staging / "runtime"
-            shutil.copytree(official, runtime, symlinks=True)
-            shutil.rmtree(runtime / "client", ignore_errors=True)
-            (runtime / "client").mkdir()
-            if subprocess.run(["tar", "-xzf", str(download), "-C", str(runtime / "client")]).returncode != 0:
-                raise SystemExit(f"[t3-ensure] ERROR: could not unpack {tag}'s {archive}")
-            if not (runtime / "client/index.html").is_file():
-                raise SystemExit(f"[t3-ensure] ERROR: {tag}'s {archive} has no index.html")
-            (runtime / ".install-complete").write_text(tag + "\n")
-            shutil.rmtree(fork_dir, ignore_errors=True)
-            runtime.rename(fork_dir)
-        finally:
-            shutil.rmtree(staging, ignore_errors=True)
-    return link_t3(fork_dir / "t3", t3_home, bin_dir)
 
 
 def link_t3(binary: Path, t3_home: Path, bin_dir: Path) -> Path:
@@ -495,9 +430,9 @@ def executable_of(pid: int) -> str | None:
 
 
 def installs_in_use(t3_home: Path) -> set[Path] | None:
-    """Step 8: the installs under T3_HOME/runtime (versions/VERSION, fork/TAG)
-    that a running process executes or maps a file from. None when that cannot be
-    told: Linux reads /proc, the Mac asks lsof about processes named t3."""
+    """Step 8: the installs under T3_HOME/runtime (INSTALL_GROUPS) that a
+    running process executes or maps a file from. None when that cannot be told:
+    Linux reads /proc, the Mac asks lsof about processes named t3."""
     if Path("/proc/self/exe").exists():
         files = []
         for entry in Path("/proc").iterdir():
@@ -519,7 +454,7 @@ def installs_in_use(t3_home: Path) -> set[Path] | None:
             return None
         files = [line[1:] for line in result.stdout.splitlines() if line.startswith("n")]
     in_use = set()
-    for group in (t3_home / "runtime/versions", t3_home / "runtime/fork"):
+    for group in (t3_home / "runtime" / name for name in INSTALL_GROUPS):
         root = group.resolve()
         for file in map(Path, files):
             if root in file.parents:
@@ -527,19 +462,16 @@ def installs_in_use(t3_home: Path) -> set[Path] | None:
     return in_use
 
 
-def prune_installs(t3_home: Path, current: Path, version: str, in_use: set[Path] | None) -> list[Path]:
+def prune_installs(t3_home: Path, current: Path, in_use: set[Path] | None) -> list[Path]:
     """Step 8: delete the installs under T3_HOME/runtime other than CURRENT's (the
-    t3 BIN_DIR/t3 runs) and upstream's install of VERSION, which a fork copy is
-    made from and a dropped pin links back to. One a running t3 still uses (IN_USE)
-    stays until a later run; nothing is deleted when IN_USE is None. Returns what
-    was deleted."""
-    runtimes = [(t3_home / "runtime" / group).resolve() for group in ("versions", "fork")]
+    t3 BIN_DIR/t3 runs). One a running t3 still uses (IN_USE) stays until a later
+    run; nothing is deleted when IN_USE is None. Returns what was deleted."""
+    runtimes = [(t3_home / "runtime" / group).resolve() for group in INSTALL_GROUPS]
     if in_use is None or not any(runtime in current.resolve().parents for runtime in runtimes):
         return []
-    keep = {current.resolve().parent, (t3_home / "runtime/versions" / version).resolve()}
-    keep |= {path.resolve() for path in in_use}
+    keep = {current.resolve().parent} | {path.resolve() for path in in_use}
     deleted = []
-    for group in (t3_home / "runtime/versions", t3_home / "runtime/fork"):
+    for group in (t3_home / "runtime" / name for name in INSTALL_GROUPS):
         if not group.is_dir():
             continue
         for install in sorted(group.iterdir()):
@@ -675,20 +607,6 @@ def main(argv: list[str]) -> int:
                 # The t3 that is there still serves; the rest of the run goes on with it.
                 log(f"WARNING: could not upgrade the t3 CLI, keeping {was}: {error}")
                 failed = True
-    installed = t3_version(t3)
-    if installed is not None:
-        version = ".".join(map(str, installed))
-        link = T3_BIN_DIR / "t3"
-        before = link.resolve() if link.exists() else None
-        try:
-            if install_fork_client(version, T3_FORK_CLIENT, T3_HOME, T3_BIN_DIR) is not None:
-                t3 = link
-                if link.resolve() != before:
-                    client = f"{T3_FORK_CLIENT[version][0]}'s" if version in T3_FORK_CLIENT else "upstream's"
-                    log(f"linked {link} to {link.resolve()}, t3 {version} with {client} web client")
-        except SystemExit as error:
-            log(f"WARNING: could not install the fork's web client, keeping upstream's: {error}")
-            failed = True
     mac = host_os() == "Darwin"
     desktop = not mac and on_linux_desktop()
     if desktop and merge_settings(DESKTOP_APP_SETTINGS, str(SHIM)):
@@ -750,9 +668,8 @@ def main(argv: list[str]) -> int:
                 failed = True
     if servers and (shadow := login_shell_code()) is not None:
         log(f"WARNING: the login shell's PATH has {shadow}, which T3 Code runs for \"Open in VS Code\" in place of {EDITOR_SHIM}")
-    current = t3_version(served)
-    if current is not None:
-        for install in prune_installs(T3_HOME, served, ".".join(map(str, current)), installs_in_use(T3_HOME)):
+    if t3_version(served) is not None:
+        for install in prune_installs(T3_HOME, served, installs_in_use(T3_HOME)):
             log(f"deleted {install}, a t3 install nothing runs")
     return 1 if failed else 0
 

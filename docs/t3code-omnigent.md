@@ -47,8 +47,8 @@ session behind a thread likewise runs on that host.
   older `t3` is replaced, a newer one left alone. `t3 update` does not work
   on a devserver: its own fetch goes neither through the proxy nor with the
   client certificate `~/.curlrc` gives curl, so it fails on `getaddrinfo
-  ENOTFOUND github.com`, `with-proxy` or not. The previous version stays in
-  `~/.t3/runtime/versions/` for a rollback.
+  ENOTFOUND github.com`, `with-proxy` or not. The previous version is
+  deleted once nothing runs it.
 - `t3@checkouts` listens on `127.0.0.1:T3_PORT`. `bin-macos/nvs-tunnels`
   forwards it to the Mac once per candidate, on `T3_PRIMARY_TUNNEL_PORT`
   or `T3_STANDBY_TUNNEL_PORT` (`omnigent_config/topology.env`); every
@@ -261,54 +261,12 @@ the shortcut `t3code/keybindings.json` gives it, Cmd for mod where the page's
   `keybindings.json` when it changes). Todoist claims Cmd+N and Cmd+Shift+N
   system-wide on the Mac, so `chat.newLocal` moves to Cmd+O (its
   `editor.openFavorite` to Cmd+Opt+O) and `chat.new` keeps only Cmd+Shift+O.
-- What starts in the window's project: the composer the window opens on, and
-  `chat.newLocal` (Ctrl+O, Cmd+O on the Mac) wherever the window is, with the
-  fork's web client (below); upstream's starts it in the project of the thread
-  or draft on screen.
-- What does not: the New thread button and `chat.new` (Ctrl+Shift+O, Cmd+Shift+O) open a
+- What starts in the window's project: the composer the window opens on.
+- What does not: `chat.newLocal` (Ctrl+O, Cmd+O on the Mac) starts in the
+  project of the thread or draft on screen; the New thread button and `chat.new` (Ctrl+Shift+O, Cmd+Shift+O) open a
   project picker while the server has more than one project; `/` opens a draft
   in the most recently active project (`routes/_chat.index.tsx`); and a
   Shift-click on the New thread button follows the thread or draft on screen.
-- The sidebar: with the fork's client, Active (while Working is on, as it
-  orders Active by time) and Working are grouped by project: the window's
-  project first, then each other project where its most recent thread falls,
-  each project's threads in their usual order.
-
-### The fork's web client
-
-Both behaviors above come from patches T3 Code would not take upstream, in a
-fork, [mkarrmann/t3code](https://github.com/mkarrmann/t3code), whose README
-has the details. "The window's project" there is the first project in the
-window's `projectOrder`, the one `t3-window-scope` puts first; a window without
-an order behaves as upstream's. The patches change only the web client
-(`apps/web/src/fork/` plus call sites), and the official `t3` serves the client
-from the `client/` directory beside it, so nothing else is rebuilt:
-
-- Branches: `mk/v<version>` is upstream's release tag plus the patch commits
-  (`~/repos/t3code` has the fork as remote `fork`).
-- Builds: the fork's workflow (`build-client.yml` on its default branch,
-  `fork`) runs daily, takes upstream's latest stable release, cherry-picks the
-  newest `mk/v*` branch's patches onto it, runs the web typecheck and the tests
-  beside each patched file, builds `apps/web` as upstream's release does, and
-  publishes `t3-client-<version>.tar.gz` with its sha256 as release
-  `mk-<version>-<patch sha>`. When the patches stop applying the run fails
-  (GitHub emails), and the fix is a local `mk/vNEW` branch; the README has the
-  steps.
-- Install: `bin/t3-ensure` (step 1b) copies upstream's install of the running
-  version to `~/.t3/runtime/fork/<tag>` with that client, checked against
-  `T3_FORK_CLIENT`, links `~/.local/bin/t3` to the copy, and restarts the
-  server onto it (launchd's `t3-local` on the Mac). A version without a pin
-  serves upstream's client, so upgrading is: bump `T3_CLI_VERSION` and its
-  checksums as before, and add the fork's tag and sha256 for the version once
-  its workflow has built it (`gh workflow run build-client.yml -R
-  mkarrmann/t3code -f version=X` builds one now).
-- Rollback: drop the version from `T3_FORK_CLIENT` and run `t3-ensure`, which
-  links `~/.local/bin/t3` back to upstream's install and restarts the server.
-- Check: `python3 ~/dotfiles/tests/test-t3-fork-client-e2e.py` runs the
-  installed `t3` with two projects in a throwaway server and headless Brave
-  and checks Cmd+O; upstream's client fails it.
-- Not covered: the T3 Code desktop app on the Linux desktop has its own copy
-  of the client built in.
 
 Gotchas:
 
@@ -345,8 +303,8 @@ offers VS Code wherever `code` is on its PATH, so `bin/t3-workspace-serve` puts
 that checkout's nvs session (the Ghostty window on its workspace); on the Mac
 it opens in workspace 1's Neovim, which `bin-macos/startup-windows` starts on
 `~/.local/state/nvim-local-macos.sock`. A project folder (the header's Open)
-opens as a tab that `:tcd`s to it. Upstream's server takes only the editors it
-knows, and the fork ships only the client, hence the name `code`; a real `code`
+opens as a tab that `:tcd`s to it. T3 Code's server takes only the editors it
+knows, hence the name `code`; a real `code`
 on the login shell's PATH would win (T3 Code puts that PATH first), which
 `bin/t3-ensure` warns of. Each call is logged to
 `~/.local/state/t3-open-in-nvim.log`, as T3 Code discards the command's output.

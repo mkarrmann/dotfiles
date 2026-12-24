@@ -52,41 +52,14 @@ def build_release(directory: Path, version: str, platform: str, script: str) -> 
 
 
 def write_fake_curl(path: Path, fetched: Path) -> None:
-    """A curl that logs each URL to FETCHED and serves $FAKE_RELEASE_ARCHIVE, or
-    $FAKE_CLIENT_ARCHIVE for a fork client's URL, failing while that is empty."""
+    """A curl that logs each URL to FETCHED and serves $FAKE_RELEASE_ARCHIVE, failing while that is empty."""
     write_exe(
         path,
         f'out=""; url=""; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; -*) ;; *) url="$1" ;; esac; shift; done\n'
         f'echo "$url" >> {fetched}\n'
-        f'archive="$FAKE_RELEASE_ARCHIVE"; case "$url" in */t3-client-*) archive="$FAKE_CLIENT_ARCHIVE" ;; esac\n'
-        f'[ -n "$archive" ] || exit 22\n'
-        f'cp "$archive" "$out"\n',
+        '[ -n "$FAKE_RELEASE_ARCHIVE" ] || exit 22\n'
+        'cp "$FAKE_RELEASE_ARCHIVE" "$out"\n',
     )
-
-
-def build_client(path: Path, index: str) -> Path:
-    """A fork client archive as mkarrmann/t3code publishes it: dist/'s contents, its index.html being INDEX."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(path, "w:gz") as tar:
-        for name, text in (("./index.html", index), ("./assets/main.js", "fork();")):
-            data = text.encode()
-            info = tarfile.TarInfo(name)
-            info.size = len(data)
-            tar.addfile(info, io.BytesIO(data))
-    return path
-
-
-def upstream_install(versions: Path, version: str, t3_script: str) -> Path:
-    """VERSION as install.sh unpacks it, with upstream's client/ and a node_modules/ beside its t3."""
-    directory = versions / version
-    write_exe(directory / "t3", t3_script)
-    (directory / "client/assets").mkdir(parents=True)
-    (directory / "client/index.html").write_text("upstream")
-    (directory / "client/assets/upstream-only.js").write_text("upstream();")
-    (directory / "node_modules").mkdir()
-    (directory / "node_modules/dep.js").write_text("dep();")
-    (directory / ".install-complete").write_text(version + "\n")
-    return directory
 
 
 def start_binary(path: Path, addCleanup) -> subprocess.Popen:
@@ -622,75 +595,8 @@ class T3CliInstallTest(unittest.TestCase):
         self.assertEqual(self.fetches(), [])
 
 
-class T3ForkClientTest(unittest.TestCase):
-    """Step 1b against an upstream install and a fork client archive built here."""
-
-    VERSION, TAG = "0.1.7", "mk-0.1.7-abc1234"
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.t3_home = self.root / "home/.t3"
-        self.bin_dir = self.root / "home/.local/bin"
-        self.fetched = self.root / "fetched.log"
-        self.module = load_t3_ensure()
-        self.official = upstream_install(self.t3_home / "runtime/versions", self.VERSION, f"echo t3 v{self.VERSION}\n")
-        archive = build_client(self.root / "release/t3-client.tar.gz", "fork")
-        self.pins = {self.VERSION: (self.TAG, hashlib.sha256(archive.read_bytes()).hexdigest())}
-        fake_bin = self.root / "bin"
-        write_fake_curl(fake_bin / "curl", self.fetched)
-        patcher = mock.patch.dict(os.environ, {"PATH": f"{fake_bin}:/usr/bin:/bin", "FAKE_CLIENT_ARCHIVE": str(archive)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def install(self, pins=None):
-        return self.module.install_fork_client(self.VERSION, self.pins if pins is None else pins, self.t3_home, self.bin_dir)
-
-    def fetches(self):
-        return self.fetched.read_text().splitlines() if self.fetched.exists() else []
-
-    def test_lays_the_fork_client_over_a_copy_of_upstreams_install(self):
-        link = self.install()
-        fork = self.t3_home / "runtime/fork" / self.TAG
-        self.assertEqual(link, self.bin_dir / "t3")
-        self.assertEqual(link.resolve(), (fork / "t3").resolve())
-        self.assertEqual(subprocess.run([str(link)], capture_output=True, text=True).stdout, f"t3 v{self.VERSION}\n")
-        self.assertEqual((fork / "client/index.html").read_text(), "fork")
-        self.assertTrue((fork / "client/assets/main.js").is_file())
-        self.assertFalse((fork / "client/assets/upstream-only.js").exists())
-        self.assertEqual((fork / "node_modules/dep.js").read_text(), "dep();")
-        self.assertEqual((self.official / "client/index.html").read_text(), "upstream")
-        self.assertEqual(
-            self.fetches(),
-            [f"https://github.com/mkarrmann/t3code/releases/download/{self.TAG}/t3-client-{self.VERSION}.tar.gz"],
-        )
-        self.install()
-        self.assertEqual(len(self.fetches()), 1)
-
-    def test_an_archive_that_does_not_match_the_pin_changes_nothing(self):
-        with self.assertRaises(SystemExit) as raised:
-            self.install({self.VERSION: (self.TAG, "0" * 64)})
-        self.assertIn("checksum mismatch", str(raised.exception))
-        self.assertFalse((self.bin_dir / "t3").exists())
-        self.assertEqual(list((self.t3_home / "runtime/fork").iterdir()), [])
-
-    def test_a_dropped_pin_links_back_to_upstreams_install(self):
-        self.install()
-        link = self.module.install_fork_client(self.VERSION, {}, self.t3_home, self.bin_dir)
-        self.assertEqual(link.resolve(), (self.official / "t3").resolve())
-        self.assertEqual(len(self.fetches()), 1)
-
-    def test_no_pin_or_no_upstream_install_changes_nothing(self):
-        self.assertIsNone(self.install({}))
-        (self.official / ".install-complete").unlink()
-        self.assertIsNone(self.install())
-        self.assertEqual(self.fetches(), [])
-        self.assertFalse((self.bin_dir / "t3").exists())
-
-
 class T3PruneTest(unittest.TestCase):
-    """Step 8 over a runtime holding the current fork copy, its upstream install and older ones."""
+    """Step 8 over a runtime holding the current install, older ones and the retired fork copies."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -698,30 +604,30 @@ class T3PruneTest(unittest.TestCase):
         self.t3_home = Path(tmp.name) / ".t3"
         self.module = load_t3_ensure()
         runtime = self.t3_home / "runtime"
-        for install in ("versions/0.1.6", "versions/0.1.7", "fork/mk-0.1.7-old", "fork/mk-0.1.7-new", "fork/.staging-x"):
+        for install in ("versions/0.1.6", "versions/0.1.7", "fork/mk-0.1.7-a", "fork/mk-0.1.7-b", "versions/.staging-x"):
             write_exe(runtime / install / "t3", "echo t3\n")
-        self.current = runtime / "fork/mk-0.1.7-new/t3"
+        self.current = runtime / "versions/0.1.7/t3"
 
     def remaining(self):
         runtime = self.t3_home / "runtime"
         return sorted(str(p.relative_to(runtime)) for group in ("versions", "fork") for p in (runtime / group).iterdir())
 
-    def test_keeps_only_the_current_install_its_upstream_install_and_staging(self):
-        deleted = self.module.prune_installs(self.t3_home, self.current, "0.1.7", set())
-        self.assertEqual(sorted(p.name for p in deleted), ["0.1.6", "mk-0.1.7-old"])
-        self.assertEqual(self.remaining(), ["fork/.staging-x", "fork/mk-0.1.7-new", "versions/0.1.7"])
+    def test_keeps_only_the_current_install_and_staging(self):
+        deleted = self.module.prune_installs(self.t3_home, self.current, set())
+        self.assertEqual(sorted(p.name for p in deleted), ["0.1.6", "mk-0.1.7-a", "mk-0.1.7-b"])
+        self.assertEqual(self.remaining(), ["versions/.staging-x", "versions/0.1.7"])
 
     def test_an_install_a_running_t3_uses_is_kept(self):
-        in_use = {self.t3_home / "runtime/fork/mk-0.1.7-old"}
-        self.module.prune_installs(self.t3_home, self.current, "0.1.7", in_use)
-        self.assertIn("fork/mk-0.1.7-old", self.remaining())
+        in_use = {self.t3_home / "runtime/fork/mk-0.1.7-a"}
+        self.module.prune_installs(self.t3_home, self.current, in_use)
+        self.assertIn("fork/mk-0.1.7-a", self.remaining())
         self.assertNotIn("versions/0.1.6", self.remaining())
 
     def test_nothing_is_deleted_when_use_cannot_be_told_or_t3_is_not_from_the_runtime(self):
-        self.assertEqual(self.module.prune_installs(self.t3_home, self.current, "0.1.7", None), [])
+        self.assertEqual(self.module.prune_installs(self.t3_home, self.current, None), [])
         elsewhere = self.t3_home.parent / "bin/t3"
         write_exe(elsewhere, "echo t3\n")
-        self.assertEqual(self.module.prune_installs(self.t3_home, elsewhere, "0.1.7", set()), [])
+        self.assertEqual(self.module.prune_installs(self.t3_home, elsewhere, set()), [])
         self.assertEqual(len(self.remaining()), 5)
 
     def test_a_running_process_marks_its_install_in_use(self):
@@ -806,22 +712,6 @@ class T3UpgradeTest(unittest.TestCase):
                 self.assertNotIn("upgrading", out)
                 self.assertEqual(self.link.resolve(), current.resolve())
                 self.assertFalse([c for c in self.calls_made() if "github.com" in c or "restart" in c])
-
-    def test_an_upgrade_with_a_pinned_fork_client_serves_it(self):
-        archive = build_client(self.root / "client/t3-client.tar.gz", "fork")
-        os.environ["FAKE_CLIENT_ARCHIVE"] = str(archive)
-        tag = f"mk-{self.NEW}-abc1234"
-        self.module.T3_FORK_CLIENT = {self.NEW: (tag, hashlib.sha256(archive.read_bytes()).hexdigest())}
-        # This test's own process stands in for the server, running another t3.
-        (self.units / "pid/t3@checkouts.service").write_text(str(os.getpid()))
-        code, out = self.run_main()
-        self.assertEqual(code, 0, out)
-        fork = self.home / ".t3/runtime/fork" / tag
-        self.assertEqual(self.link.resolve(), (fork / "t3").resolve())
-        self.assertEqual((fork / "client/index.html").read_text(), "fork")
-        self.assertIn(f"restarted t3@checkouts.service on {(fork / 't3').resolve()}", out)
-        # Upstream's install stays as it was, for a rollback.
-        self.assertTrue((self.versions / self.NEW / "t3").exists())
 
     def test_a_failed_upgrade_keeps_the_old_t3_and_finishes_the_run(self):
         os.environ["FAKE_RELEASE_ARCHIVE"] = ""
