@@ -319,10 +319,7 @@ else
   # spawns reads the same ~/.omnigent/config.yaml the hub unit does, and its
   # chat.db takes the same agent bundles. Both run after omnigent-desktop-ensure
   # because that is what installs omnigent on a fresh machine (sync.sh's earlier
-  # pass self-skipped without it). The host was just (re)started, so
-  # omnigent-agents-ensure normally finds it idle and, when a bundle changed,
-  # restarts it once more to load the new definitions; when sessions have
-  # already reconnected it prints the restart instead.
+  # pass self-skipped without it).
   "$DOTFILES_DIR/bin/omnigent-config-ensure" ||
     warn "omnigent-config-ensure failed (shared config not applied)"
   "$DOTFILES_DIR/bin/omnigent-agents-ensure" ${force_args[@]+"${force_args[@]}"} ||

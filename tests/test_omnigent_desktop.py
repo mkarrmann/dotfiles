@@ -346,6 +346,16 @@ class OmnigentDesktopTest(unittest.TestCase):
         self.assertEqual(self.unit.resolve(), self.unit_source)
         self.assertEqual(self.recorded(), self.activation_calls())
 
+    def test_linux_activation_replaces_a_stray_server_only_when_the_host_is_down(self):
+        state = self.base / "managed-server"
+        self.env["TEST_MANAGED_SERVER_STATE"] = str(state)
+        state.write_text("")
+        self.assert_success(self.run_script("omnigent-desktop-ensure"))
+        self.assertTrue(state.exists())
+        self.env["TEST_SYSTEMCTL_FAIL"] = "is-active"
+        self.assert_success(self.run_script("omnigent-desktop-ensure"))
+        self.assertFalse(state.exists())
+
     def test_linux_activation_installs_tool_before_service_commands(self):
         self.real.unlink()
         self.assert_success(self.run_script("omnigent-desktop-ensure"))
@@ -358,8 +368,7 @@ class OmnigentDesktopTest(unittest.TestCase):
     def activation_calls():
         return [
             ["config-ensure"],
-            ["systemctl", "--user", "stop", "omnigent-watcher.service", "omnigent-host.service"],
-            ["omnigent", "server", "stop"],
+            ["systemctl", "--user", "is-active", "--quiet", "omnigent-host.service"],
             ["systemctl", "--user", "daemon-reload"],
             ["systemctl", "--user", "enable", "--now", "omnigent-host.service", "omnigent-watcher.service"],
         ]

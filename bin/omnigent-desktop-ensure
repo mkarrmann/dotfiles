@@ -109,12 +109,13 @@ if [[ "$platform" == Linux ]]; then
   if (( ${#retired[@]} )); then
     systemctl --user disable --now "${retired[@]}"
   fi
-  # init.sh deliberately converges running services. Stop before reloading so
-  # the old service completes its own shutdown using its loaded definition.
-  systemctl --user stop omnigent-watcher.service omnigent-host.service
-  # A CLI invocation may have left a detached local server. Stop it as well:
-  # host-only stop preserves that server and its old router imports.
-  "$real" server stop
+  # With the unit down, any local server was started by a CLI command, without
+  # the unit's policy modules and watcher router; the host would adopt it as is.
+  if ! systemctl --user is-active --quiet omnigent-host.service; then
+    "$real" server stop
+  fi
+  # enable --now starts missing services without cycling connected sessions.
+  # omnigent-agents-ensure owns the guarded restart after reconciliation.
   systemctl --user daemon-reload
   exec systemctl --user enable --now omnigent-host.service omnigent-watcher.service
 fi

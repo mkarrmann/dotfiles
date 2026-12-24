@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import copy
 from importlib.resources import as_file, files
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -123,6 +124,8 @@ def _overlay_bundle_config(
         yaml.safe_dump(overlaid, sort_keys=False, default_flow_style=False),
         encoding="utf-8",
     )
+    # Omnigent's --agent hashes the tar member timestamps as well as the YAML.
+    os.utime(config_path, (0, 0))
 
 
 def materialize(

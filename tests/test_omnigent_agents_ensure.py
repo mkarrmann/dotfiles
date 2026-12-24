@@ -38,6 +38,8 @@ if args[:2] == ["server", "status"]:
     raise SystemExit(0)
 if args[:1] != ["server"]:
     raise SystemExit(2)
+if os.environ.get("TEST_BOOTING") and os.path.exists(os.environ["TEST_BOOTING"]):
+    raise SystemExit("seed server raced the main server")
 agents, port, db = [], None, None
 it = iter(args[1:])
 for arg in it:
@@ -107,7 +109,13 @@ watch = [{"name": "watch", "transport": "stdio", "command": "omnigent-watch-mcp"
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path.startswith("/v1/agents"):
+        if self.path == "/health" and os.path.exists(flip + ".booting"):
+            os.unlink(flip + ".booting")
+            self.send_error(503)
+            return
+        if self.path == "/api/version":
+            body = json.dumps({"version": os.environ.get("TEST_VERSION", "0.23.0")}).encode()
+        elif self.path.startswith("/v1/agents"):
             servers = watch if os.path.exists(flip) else []
             body = json.dumps({"data": [{"name": n, "mcp_servers": servers} for n in names]}).encode()
         else:
@@ -131,6 +139,8 @@ args = sys.argv[1:]
 with open(os.environ["TEST_CALLS"], "a") as output:
     output.write(json.dumps(["systemctl", *args]) + "\n")
 if "is-active" in args:
+    if "--quiet" not in args:
+        print("active" if os.environ.get("TEST_UNIT_ACTIVE") == "1" else "inactive")
     raise SystemExit(0 if os.environ.get("TEST_UNIT_ACTIVE") == "1" else 3)
 if "restart" in args and os.environ.get("TEST_FLIP_FILE"):
     pathlib.Path(os.environ["TEST_FLIP_FILE"]).touch()
@@ -277,6 +287,7 @@ class AgentsEnsureTest(unittest.TestCase):
             self.flip.touch()
         process = subprocess.Popen(
             ["/usr/bin/python3", str(self.base / "live-server.py"), str(port), str(self.flip), *names],
+            env=self.env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -320,6 +331,34 @@ class AgentsEnsureTest(unittest.TestCase):
         self.assertEqual(self.restarts(), [])
         self.assertEqual(self.recorded("omnigent-server-url"), [])
 
+    def test_desktop_waits_for_healthy_server_before_opening_shared_database(self):
+        self.env.update(TEST_UNIT_ACTIVE="1", TEST_VERSION="0.27.0")
+        url = self.start_live_server("claude", "codex", current=True)
+        self.env["TEST_STATUS_JSON"] = self.status(url, 2)
+        booting = self.flip.with_suffix(".booting")
+        booting.touch()
+        self.env["TEST_BOOTING"] = str(booting)
+        self.assert_success(self.run_script())
+        self.assertEqual(self.registered_agents(), {"claude", "codex", "polly", "debby"})
+        self.assertEqual(self.restarts(), [])
+
+    def test_desktop_timeout_leaves_database_untouched_even_with_force(self):
+        self.env["TEST_UNIT_ACTIVE"] = "1"
+        self.script(self.bin / "sleep", "#!/bin/bash\nexit 0\n")
+        result = self.run_script("--force")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not become healthy", result.stdout)
+        self.assertFalse((self.data / "chat.db").exists())
+        self.assertEqual(self.restarts(), [])
+
+    def test_current_desktop_reloads_changed_bundles_without_cycling_host(self):
+        self.env.update(TEST_UNIT_ACTIVE="1", TEST_VERSION="0.27.0", TEST_BUNDLE_CHANGED="1")
+        url = self.start_live_server("claude", "codex", current=True)
+        self.env["TEST_STATUS_JSON"] = self.status(url, 0)
+        self.assert_success(self.run_script())
+        self.assert_success(self.run_script())
+        self.assertEqual(self.restarts(), [])
+
     def test_desktop_restarts_idle_host_when_live_definitions_are_stale(self):
         self.preregister("claude", "codex", "polly", "debby")
         url = self.start_live_server("claude", "codex", current=False)
@@ -353,6 +392,7 @@ class AgentsEnsureTest(unittest.TestCase):
         self.assertEqual(self.restarts(), [["systemctl", "--user", "restart", "omnigent-host.service"]])
 
     def test_desktop_stale_config_alone_restarts_idle_host(self):
+        self.env["TEST_VERSION"] = "0.27.0"
         self.preregister("claude", "codex", "polly", "debby")
         url = self.start_live_server("claude", "codex", current=True)
         self.env["TEST_STATUS_JSON"] = self.status(url, 0)
@@ -360,7 +400,10 @@ class AgentsEnsureTest(unittest.TestCase):
         self.env["TEST_CONFIG_STALE_EXIT"] = "0"
         result = self.run_script()
         self.assert_success(result)
-        self.assertEqual(self.restarts(), [["systemctl", "--user", "restart", "omnigent-host.service"]])
+        self.assertEqual(self.restarts(), [
+            ["systemctl", "--user", "restart", "omnigent-host.service"],
+            ["systemctl", "--user", "try-restart", "omnigent-watcher.service"],
+        ])
 
     def test_desktop_reports_when_the_unit_does_not_own_the_server(self):
         self.preregister("claude", "codex", "polly", "debby")

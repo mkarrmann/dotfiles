@@ -101,6 +101,11 @@ sources=("$DOTFILES/omnigent_config/config.shared.yaml"
          "$DOTFILES/omnigent_config/config.server.yaml"
          "$DOTFILES"/omnigent_config/policy_modules/*.py
          "$DOTFILES"/services/omnigent-watcher/src/omnigent_watcher/*.py)
+if [[ "$unit" == omnigent-host.service ]]; then
+  sources+=("$DOTFILES/systemd/desktop/omnigent-host.service"
+            "$DOTFILES/systemd/desktop/omnigent-watcher.service"
+            "$DOTFILES/services/omnigent-watcher/config.toml")
+fi
 
 for path in "${sources[@]}"; do
   [ -f "$path" ] || continue

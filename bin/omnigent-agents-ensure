@@ -25,9 +25,9 @@
 # throwaway server (a free port, the SAME chat.db) with one `--agent` per
 # managed bundle; it writes changed builtin bundles in place, then exits.
 #
-# A running server keeps the old parsed bundle cached, and reads its config
-# (bin/omnigent-server-config-stale) only at boot, so after a change it must
-# restart -- which this script does only when that disturbs nothing:
+# Older servers cache parsed bundles until restart. Server config
+# (bin/omnigent-server-config-stale) is always read only at boot.
+# Restart only when needed and when that disturbs nothing:
 #   work     after omnigent-hub's quiescence check (no active turn). Restarting
 #            omnigent-server.service leaves the host and its runners alone.
 #   desktop  only when no session is connected at all. The server lives inside
@@ -125,6 +125,41 @@ live_server_url() {
     url="${OMNIGENT_SERVER_URL:-$("$DOTFILES/bin/omnigent-server-url")}"
   fi
   printf '%s' "$url"
+}
+
+server_ready() {
+  [ -n "$1" ] && curl -sf --noproxy '*' --max-time 2 "$1/health" >/dev/null
+}
+
+# In 0.27 the live agent list loads each spec by its current bundle location.
+# Restarting would restore the packaged polly/debby over the new overlays.
+reloads_bundles() {
+  curl -sf --noproxy '*' --max-time 2 "$1/api/version" | python3 -c '
+import json, re, sys
+try:
+    version = json.load(sys.stdin)["version"]
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version)
+    sys.exit(0 if match and tuple(map(int, match.groups())) >= (0, 27, 0) else 1)
+except (ValueError, TypeError, KeyError):
+    sys.exit(1)'
+}
+
+# The desktop host is Type=simple. Its child and the seed server both create
+# builtins in chat.db during startup, before /health begins answering.
+wait_for_desktop_server() {
+  local state url
+  state="$(systemctl --user is-active "$SERVER_UNIT" 2>/dev/null || true)"
+  case "$state" in
+    active|activating|reloading) ;;
+    *) return 0 ;;  # Standalone offline registration.
+  esac
+  for _ in $(seq 1 30); do
+    url="$(live_server_url)"
+    if server_ready "$url"; then return 0; fi
+    sleep 1
+  done
+  log "$SERVER_UNIT did not become healthy; skipping agent registration to avoid concurrent writes to chat.db"
+  return 1
 }
 
 # True iff GET <url>/v1/agents exposes the watcher MCP surface for agent "$2".
@@ -233,6 +268,9 @@ with sqlite3.connect(db) as conn:
 PY
 }
 
+if [ "$PROFILE" = desktop ]; then
+  wait_for_desktop_server
+fi
 bundle_state_before="$(agent_bundle_state)"
 
 log "reconciling builtins (${managed_names[*]}) on a throwaway port…"
@@ -247,7 +285,9 @@ for d in "${managed_dirs[@]}"; do
   agent_flags+=(--agent "$d")
 done
 
-"$OMNIGENT_BIN" server \
+# Explicit --agent bundles take precedence. Avoid replacing polly/debby with
+# stock copies just to write their overlays back in the same seed run.
+OMNIGENT_SEEDED_AGENTS='' "$OMNIGENT_BIN" server \
     "${agent_flags[@]}" \
     --host 127.0.0.1 --port "$seed_port" \
     --database-uri "$db" --artifact-location "$art" \
@@ -290,18 +330,7 @@ if [ "$bundle_state_before" != "$bundle_state_after" ]; then
   bundles_changed=true
 fi
 
-# On a desktop the unit may be mid-boot (init.sh restarts it just before this
-# runs); give the managed server a moment to record itself before concluding
-# that nothing is running and skipping the live verification below.
 live_url="$(live_server_url)"
-if [ -z "$live_url" ] && [ "$PROFILE" = desktop ]; then
-  for _ in $(seq 1 30); do
-    systemctl --user is-active --quiet "$SERVER_UNIT" 2>/dev/null || break
-    sleep 1
-    live_url="$(live_server_url)"
-    [ -z "$live_url" ] || break
-  done
-fi
 
 # Existing agent rows can remain stale in the running server's in-memory cache
 # after the content-addressed database row is updated. Restart only when that
@@ -314,8 +343,7 @@ fi
 # policies leave no trace in chat.db -- so a policy-only edit used to reach the
 # disk and never the process.
 live_reachable=false
-if [ -n "$live_url" ] \
-    && curl -sf --noproxy '*' --max-time 5 "$live_url/health" >/dev/null 2>&1; then
+if server_ready "$live_url"; then
   live_reachable=true
 fi
 unsettled=false
@@ -329,8 +357,11 @@ if [ "$live_reachable" = true ]; then
       && "$DOTFILES/bin/omnigent-server-config-stale"; then
     config_stale=true
   fi
-  if [ "$bundles_changed" = true ] || [ "$live_current" != true ] \
-      || [ "$config_stale" = true ]; then
+  if [ "$bundles_changed" = true ] && [ "$PROFILE" = desktop ] && ! reloads_bundles "$live_url"; then
+    live_current=false
+  fi
+  if [ "$live_current" != true ] || [ "$config_stale" = true ] \
+      || { [ "$PROFILE" = work ] && [ "$bundles_changed" = true ]; }; then
     if ! systemctl --user is-active --quiet "$SERVER_UNIT"; then
       log "server config/agent bundles updated, but $SERVER_UNIT is not active under systemd; restart the server at $live_url yourself"
       exit 1
@@ -362,6 +393,9 @@ if [ "$live_reachable" = true ]; then
         fi
         log "restarting the local host to load changed agent bundles and policies…"
         systemctl --user restart "$SERVER_UNIT"
+        if [ "$config_stale" = true ]; then
+          systemctl --user try-restart omnigent-watcher.service
+        fi
         ;;
     esac
   fi
