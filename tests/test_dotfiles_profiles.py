@@ -205,7 +205,7 @@ class InitProfileTest(ProfileFixture):
             "bin/omnigent-onboard-check", "bin/stylua-ensure", "bin/marksman-ensure",
             "bin/install-or-upgrade-nori", "bin-macos/omnigent-tls-ensure",
             "bin/gh-ensure", "bin/aws-agent-toolkit-ensure", "bin/t3-ensure",
-            "bin/t3-desktop-app-ensure",
+            "bin/t3-desktop-app-ensure", "bin/rumdl-ensure", "bin/tree-sitter-ensure",
         )
         for helper in helpers:
             self.stub(self.dotfiles / helper, recorder)
@@ -222,10 +222,48 @@ class InitProfileTest(ProfileFixture):
             self.stub(project_path / ".venv/bin" / project, recorder)
         for tool in ("systemctl", "launchctl", "uv", "cargo", "bob", "nori", "sleep"):
             self.stub(self.bin / tool, recorder)
+        self.stub(self.bin / "rustc", "echo rustc 1.94.0")
+        self.stub(self.dotfiles / "bin/with-internet", 'exec "$@"')
         for tool in ("curl", "git", "ssh", "x2ssh", "brew", "pip", "pip3"):
             self.stub(self.bin / tool, recorder + "\nexit 91")
         (self.home / ".oh-my-zsh").mkdir()
         (self.home / ".tmux/plugins/tpm").mkdir(parents=True)
+
+    def test_old_system_cargo_bootstraps_rust_once_and_builds_rumdl(self):
+        self.env["DOTFILES_PROFILE"] = "desktop"
+        self.stub(self.bin / "rustc", "echo rustc 1.93.1")
+        # Keep any system rustup out of this fixture.
+        self.env["PATH"] = str(self.bin)
+        for tool in ("bash", "sh", "awk", "sort", "head", "mkdir", "chmod", "cat", "dirname", "python3"):
+            (self.bin / tool).symlink_to(shutil.which(tool))
+        self.stub(self.bin / "curl", self.recorder + r"""
+cat <<'INSTALL'
+set -eu
+mkdir -p "$HOME/.cargo/bin"
+export PATH="$HOME/.cargo/bin:$PATH"
+echo 'export PATH="$HOME/.cargo/bin:$PATH"' > "$HOME/.cargo/env"
+echo '#!/bin/sh
+echo rustc 1.95.0' > "$HOME/.cargo/bin/rustc"
+cat > "$HOME/.cargo/bin/cargo" <<'CARGO'
+#!/bin/sh
+set -eu
+[ "$1 $2" = "install rumdl" ]
+[ "$(rustc --version)" = "rustc 1.95.0" ]
+while [ "$1" != --version ]; do shift; done
+echo "#!/bin/sh
+echo rumdl $2" > "$HOME/.cargo/bin/rumdl"
+chmod +x "$HOME/.cargo/bin/rumdl"
+CARGO
+chmod +x "$HOME/.cargo/bin/"*
+INSTALL
+""")
+        shutil.copy2(ROOT / "bin/rumdl-ensure", self.dotfiles / "bin/rumdl-ensure")
+        for _ in range(2):
+            result = self.run_script(self.script)
+            self.assert_success(result)
+            self.assertNotIn("rumdl install failed", result.stderr)
+            self.assertTrue((self.home / ".cargo/bin/rumdl").is_file(), result.stderr)
+        self.assertEqual(sum(line.startswith("curl ") for line in self.calls()), 1)
 
     def test_desktop_keeps_common_setup_and_skips_work_bootstrap(self):
         for platform in ("Linux", "Darwin"):

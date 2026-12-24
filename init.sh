@@ -368,43 +368,39 @@ if [[ -x "$HOME/.tmux/plugins/tpm/bin/install_plugins" ]]; then
     fi
 fi
 
-if ! command -v cargo &>/dev/null; then
-    if command -v curl &>/dev/null; then
-        curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
-            | sh -s -- -y --profile minimal --no-modify-path \
+# The pinned cargo tools need at least this compiler, even when the OS
+# already supplies cargo. Raise the floor with the tool that needs it.
+RUST_MIN_VERSION=1.94
+rust_ready() {
+    local have
+    command -v cargo &>/dev/null || return 1
+    have="$(rustc --version 2>/dev/null | awk '{print $2}')"
+    [[ -n "$have" && "$(printf '%s\n%s\n' "$RUST_MIN_VERSION" "$have" | sort -V | head -n1)" == "$RUST_MIN_VERSION" ]]
+}
+if [[ -f "$HOME/.cargo/env" ]]; then
+    . "$HOME/.cargo/env"
+fi
+if ! rust_ready; then
+    if command -v rustup &>/dev/null; then
+        echo "[rust] need cargo and rustc >= $RUST_MIN_VERSION; updating the stable toolchain"
+        "$DOTFILES_DIR/bin/with-internet" rustup update stable --no-self-update \
+            || warn "rustup update failed (pinned cargo tools may not build)"
+        # Respect the user's default outside this bootstrap.
+        export RUSTUP_TOOLCHAIN=stable
+    elif command -v curl &>/dev/null; then
+        "$DOTFILES_DIR/bin/with-internet" curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
+            | "$DOTFILES_DIR/bin/with-internet" sh -s -- -y --profile minimal --no-modify-path \
             && echo "installed cargo (via rustup)" \
             || warn "cargo install via rustup failed"
     elif command -v brew &>/dev/null; then
         brew install rust && echo "installed cargo (via brew rust)" \
             || warn "cargo install via brew failed"
     else
-        warn "cargo not found and no installer available (need curl or brew)"
+        warn "need Rust >= $RUST_MIN_VERSION but no installer available (need curl or brew)"
     fi
-fi
-
-if [[ -f "$HOME/.cargo/env" ]]; then
-    # Load cargo for the current run after a fresh rustup install.
-    . "$HOME/.cargo/env"
-fi
-
-# The oldest rustc the pinned cargo tools below (bin/stylua-ensure,
-# bin/rumdl-ensure, bin/tree-sitter-ensure) build with: a floor, not a pin. Raise it in the same commit
-# as a tool pin that needs more (cargo names the version when it refuses).
-RUST_MIN_VERSION=1.94
-rustc_below_min() {
-    local have
-    have="$(rustc --version 2>/dev/null | awk '{print $2}')"
-    [[ -z "$have" || "$(printf '%s\n%s\n' "$RUST_MIN_VERSION" "$have" | sort -V | head -n1)" != "$RUST_MIN_VERSION" ]]
-}
-if command -v rustc &>/dev/null && rustc_below_min; then
-    if command -v rustup &>/dev/null; then
-        echo "[rust] $(rustc --version) is below $RUST_MIN_VERSION; updating the stable toolchain"
-        "$DOTFILES_DIR/bin/with-internet" rustup update stable --no-self-update \
-            || warn "rustup update failed (pinned cargo tools may not build)"
-    fi
-    if rustc_below_min; then
-        warn "rustc is still below $RUST_MIN_VERSION (no rustup, or the default toolchain is not stable); pinned cargo tools may not build"
-    fi
+    # Prefer the new rustup proxies and invalidate Bash's cached system rustc.
+    export PATH="$HOME/.cargo/bin:$PATH"
+    rust_ready || warn "cargo and rustc >= $RUST_MIN_VERSION still unavailable; pinned cargo tools may not build"
 fi
 
 if ! command -v bob &>/dev/null; then
