@@ -17,7 +17,7 @@ them as one (`~/repos/t3code/docs/internals/remote.md`). Each workspace gets a
 browser window: a Chrome `--app` window on a hostname of its own (on the Mac in
 Brave, a browser of their own, on Linux in a Chrome profile of its own), served by its host's server and, at work, linked to every other
 devserver's, so every window lists, searches (Cmd+K) and starts threads on every
-host. Only where its new threads start is per window (see "A window's
+host. On macOS each window defaults to its workspace project (see "A window's
 project"). T3 Code's desktop app is one instance with one window (`t3 app PATH`
 only switches that window's project), so the windows are Chrome's.
 
@@ -234,6 +234,10 @@ T3 Code has two kinds of settings, kept two ways:
   window's profile directory name, or `desktop`).
 
 ## A window's project
+
+On Linux, Sway places each window on its workspace and T3 Code chooses the
+project. Chrome exposes its DevTools port for client settings sync only. The
+project setup below applies to macOS.
 
 T3 Code (0.1.6) has no URL or setting for the project a window's new threads
 start in; it is client state in the page's localStorage, per profile and per

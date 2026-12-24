@@ -28,7 +28,7 @@
 #     profile on the browser's command line: a dialog of the same browser, a
 #     profile whose name merely starts the same, or a window of an exited
 #     process must never pass for one, and no Chrome slot may take one.
-#   * bin/t3-window-scope (shared with the Mac) rewrites T3 Code's localStorage
+#   * bin/t3-window-scope (used on the Mac) rewrites T3 Code's localStorage
 #     UI state: it must keep every key it does not own, put the window's
 #     project first, clear the sidebar scope so every project is listed, and
 #     never take a page of another origin (a port that merely starts the same)
@@ -422,22 +422,20 @@ source "$LIB"
 echo "== t3 rows in the reconcile pass (the plan a dry run prints) =="
 # The shipped dispatch and T3 Code reconciler, on an empty tree with the server
 # enabled: each row's plan opens its own host on the one server, in its own
-# profile, and scopes the window to its own workdir.
+# profile.
 warn() { echo "warn $*"; }
 refresh() { :; }
 systemctl() { [[ "$*" == "--user is-enabled --quiet t3@desktop.service" ]]; }
 DRY_RUN=true; SNAPSHOT='[]'; T3_SERVER=desktop; T3_PORT=3780
-T3_CHROME_CMD=(google-chrome); T3_SCOPE_CMD=(t3-window-scope)
+T3_CHROME_CMD=(google-chrome)
 WORKSPACES=("2|term|dotfiles|~/dotfiles|true" "2|chrome" "2|t3" "5|term|presto|~/work/presto|true" "5|t3")
 T3_ROWS=$(t3_rows)
-for row in "2 dotfiles $HOME/dotfiles" "5 presto $HOME/work/presto"; do
-  read -r ws slot workdir <<< "$row"
+for row in "2 dotfiles" "5 presto"; do
+  read -r ws slot <<< "$row"
   plan=$(reconcile_entry "$ws|t3")
   launch_line=$(grep 'DRY-RUN launch' <<< "$plan")
   [[ "$launch_line" == *" --user-data-dir=$PROFILES/$slot "* && "$launch_line" == *" --app=http://$slot.t3.localhost:3780/pair#token="* ]] \
     && pass "row $ws opens its own host on the one server, in its own profile" || fail "row $ws's plan: $plan"
-  check "and scopes the window to its own project" "$PROFILES/$slot http://$slot.t3.localhost:3780 $workdir" \
-    "$(sed -n 's/^  DRY-RUN scope it to [^:]*: t3-window-scope //p' <<< "$plan" | sed 's/ $//')"
 done
 T3_SERVER=other
 check "a row whose server is not enabled plans nothing" \
@@ -464,7 +462,7 @@ TODOIST_ROW=$(grep -m1 -oE '"todoist[^"]*"' "$STARTUP" | tr -d '"')
 IFS='|' read -r todoist_ids todoist_cmd _ <<< "$TODOIST_ROW"
 LAYOUT_OVERRIDE="$TMP/layout.sh"; SNAPSHOT='[]'; DASHBOARD_WS=9
 mkdir -p "$TMP/no-apps"
-out=$(XDG_DATA_HOME="$TMP/no-apps" XDG_DATA_DIRS="$TMP/no-apps" reconcile_dashboard_pane "$todoist_ids" "$todoist_cmd"); rc=$?
+out=$(DRY_RUN=true XDG_DATA_HOME="$TMP/no-apps" XDG_DATA_DIRS="$TMP/no-apps" reconcile_dashboard_pane "$todoist_ids" "$todoist_cmd"); rc=$?
 check "a pane with no installed entry fails" "1" "$rc"
 check "with one warning" "1" "$(grep -c '^warn ' <<< "$out")"
 warning=$(grep '^warn ' <<< "$out")
