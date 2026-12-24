@@ -1,24 +1,4 @@
 {
-  "projectSettingsFolded": true,
-  "idleCompaction": "onReturn",
-  "providerInstances": {
-    "codex": {
-      "driver": "codex",
-      "enabled": false
-    },
-    "claudeAgent": {
-      "driver": "claudeAgent",
-      "enabled": false
-    },
-    "omnigent": {
-      "driver": "opencode",
-      "enabled": true,
-      "displayName": "Omnigent",
-      "config": {
-        "binaryPath": "omnigent-opencode"
-      }
-    }
-  },
   "continueThreadsAfterServerUpdate": false,
   "defaultModelSelection": {
     "instanceId": "omnigent",
@@ -29,5 +9,25 @@
         "value": "high"
       }
     ]
+  },
+  "projectSettingsFolded": true,
+  "idleCompaction": "onReturn",
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "enabled": true
+    },
+    "claudeAgent": {
+      "driver": "claudeAgent",
+      "enabled": true
+    },
+    "omnigent": {
+      "driver": "opencode",
+      "displayName": "Omnigent",
+      "enabled": false,
+      "config": {
+        "binaryPath": "omnigent-opencode"
+      }
+    }
   }
 }
