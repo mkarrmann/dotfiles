@@ -90,12 +90,14 @@ def upstream_install(versions: Path, version: str, t3_script: str) -> Path:
 
 
 def start_binary(path: Path, addCleanup) -> subprocess.Popen:
-    """A process whose executable is PATH (a copy of sleep), as a server runs its t3."""
+    """A process whose executable is PATH (a copy of sh), as a server runs its t3."""
     if sys.platform == "darwin":
-        raise unittest.SkipTest("macOS kills a copy of /bin/sleep, so no process here runs another binary")
+        raise unittest.SkipTest("macOS kills a copy of /bin/sh, so no process here runs another binary")
     path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(shutil.which("sleep"), path)
-    process = subprocess.Popen([str(path), "300"])
+    # Not sleep: a multi-call coreutils (Ubuntu's uutils) refuses to run under another name.
+    shutil.copy2(shutil.which("sh"), path)
+    process = subprocess.Popen([str(path), "-c", "read _"], stdin=subprocess.PIPE)
+    addCleanup(process.stdin.close)
     addCleanup(process.wait)
     addCleanup(process.kill)
     return process
@@ -164,6 +166,7 @@ class T3EnsureTest(unittest.TestCase):
             "DOTFILES_PROFILE": self.profile,
             "PATH": f"{self.bin}:/usr/bin:/bin",
             "FAKE_UNAME": self.os,
+            "SHELL": "/bin/false",  # no login shell, so no `code` of this machine's
         }
         return subprocess.run([str(SCRIPT), *args], env=env, capture_output=True, text=True)
 
@@ -756,6 +759,7 @@ class T3UpgradeTest(unittest.TestCase):
                 "DOTFILES_PROFILE": "work",
                 "PATH": f"{self.bin}:/usr/bin:/bin",
                 "FAKE_UNAME": "Linux",
+                "SHELL": "/bin/false",
                 "FAKE_RELEASE_ARCHIVE": str(archive),
             },
         )
@@ -787,8 +791,8 @@ class T3UpgradeTest(unittest.TestCase):
         self.assertIn(f"upgrading the t3 CLI from {self.OLD} to {self.NEW}", out)
         self.assertIn("systemctl --user restart t3@checkouts.service", self.calls_made())
         self.assertIn(f"restarted t3@checkouts.service on {new.resolve()}", out)
-        # The old version stays for a rollback.
-        self.assertTrue((self.versions / self.OLD / "t3").exists())
+        # Nothing runs the old version any more.
+        self.assertFalse((self.versions / self.OLD).exists())
 
     def test_a_t3_as_new_as_the_pin_or_newer_is_left_alone(self):
         for version in (self.NEW, "10.0.0"):
