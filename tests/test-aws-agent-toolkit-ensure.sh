@@ -29,6 +29,7 @@ FAKE_AWS='#!/usr/bin/env bash
 printf "aws %s\n" "$*" >> "$TEST_CALLS"
 case "${1:-}" in
   --version) echo "aws-cli/0.0.0-fake"; exit 0 ;;
+  update)    [[ "${TEST_AWS_UPDATE_FAILS:-0}" != 1 ]] || { echo "update not supported" >&2; exit 1; } ;;
   sts)       [[ "${TEST_AWS_LOGGED_IN:-0}" == 1 ]] ;;
   agent-toolkit)
     [[ "${TEST_AWS_NO_TOOLKIT:-0}" == 1 ]] && { echo "usage: aws [options] <command>" >&2; exit 252; }
@@ -91,6 +92,7 @@ grep -q 'aws login --profile default' "$TMP/out" || fail "no login instructions 
 reset; install_fake_aws
 TEST_AWS_LOGGED_IN=0 "$ENSURE" >/dev/null || fail "present+logged-out should exit 0"
 grep -q '^curl' <(calls) && fail "installer fetched although aws was present"
+grep -qx 'aws update' <(calls) || fail "present aws was not updated"
 grep -q 'configure agent-toolkit' <(calls) && fail "toolkit ran without a session"
 
 # 3. aws present, logged in: toolkit runs, pinned to us-east-1, default profile.
@@ -145,5 +147,11 @@ reset; install_fake_aws
 TEST_AWS_NO_TOOLKIT=1 TEST_AWS_LOGGED_IN=0 "$ENSURE" >"$TMP/out" || fail "old aws should exit 0"
 grep -q 'remove-skill\|add-skill' <(calls) && fail "reconcile ran against an aws without agent-toolkit"
 grep -q 'no working agent-toolkit' "$TMP/out" || fail "old aws was not reported"
+
+# 10. An aws that cannot be updated is reported and kept; the run goes on.
+reset; install_fake_aws
+TEST_AWS_UPDATE_FAILS=1 TEST_AWS_LOGGED_IN=1 "$ENSURE" >/dev/null 2>"$TMP/err" || fail "a failed update should not fail the run"
+grep -q 'could not update the AWS CLI.*update not supported' "$TMP/err" || fail "failed update not reported"
+grep -q 'configure agent-toolkit' <(calls) || fail "toolkit skipped after a failed update"
 
 echo "PASS: test-aws-agent-toolkit-ensure"

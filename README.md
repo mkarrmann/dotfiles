@@ -98,7 +98,7 @@ empty here by design). The global `omnigent-models` skill points agents at it
 and explains which effort values each harness accepts.
 
 Both profiles install the GitHub CLI into `~/.local/bin` (`bin/gh-ensure`).
-Desktop `init.sh` also installs the AWS CLI and, once `aws login` has been run
+Desktop `init.sh` also installs or updates the AWS CLI and, once `aws login` has been run
 on that machine, the AWS Agent Toolkit: the `aws-mcp` server written into every
 detected agent, plus only the `aws-*` skills named in
 `agent_config/aws-skills.list` (`bin/aws-agent-toolkit-ensure`). An empty list

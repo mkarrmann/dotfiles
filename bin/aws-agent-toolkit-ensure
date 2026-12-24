@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the AWS CLI and wire the AWS Agent Toolkit -- the `aws-mcp` MCP
+# Install or update the AWS CLI and wire the AWS Agent Toolkit -- the `aws-mcp` MCP
 # server plus a chosen set of AWS's `aws-*` skills -- into every AI agent whose
 # config directory exists on this machine (Claude Code, Codex, Cursor, ...).
 #
@@ -51,6 +51,10 @@ if ! command -v aws >/dev/null 2>&1; then
     echo "ERROR: aws is not on PATH after the installer ran" >&2
     exit 1
   fi
+# `aws update` refuses a CLI that AWS's installer did not put there (a distro
+# package); that one, like an unreachable network, leaves the CLI as it is.
+elif ! update_log="$(aws update </dev/null 2>&1)"; then
+  echo "[aws] could not update the AWS CLI, keeping this one: $(tail -n 1 <<<"$update_log")" >&2
 fi
 echo "[aws] $(aws --version)"
 
