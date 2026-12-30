@@ -179,6 +179,10 @@ return {
 			notifier = {
 				timeout = 10000,
 			},
+			-- Smooth scroll replays a jump as timed cursor moves and doesn't stop when
+			-- editing starts, so `ggiXX` typed quickly inserts mid-animation (line 78
+			-- instead of 1). <leader>uS still turns it on for a session.
+			scroll = { enabled = false },
 			-- Widen the `vim.ui.select` popup so long option labels aren't
 			-- clipped. Overrides the built-in `select` layout preset (width 0.5,
 			-- max_width 100) for every vim.ui.select caller.
