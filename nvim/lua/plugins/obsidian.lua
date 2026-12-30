@@ -1,17 +1,8 @@
 return {
 	{
-		"epwalsh/obsidian.nvim",
-		dependencies = { "nvim-lua/plenary.nvim" },
+		"obsidian-nvim/obsidian.nvim",
 		event = { "BufReadPre *.md", "BufNewFile *.md" },
-		cmd = {
-			"ObsidianQuickSwitch",
-			"ObsidianSearch",
-			"ObsidianNew",
-			"ObsidianToday",
-			"ObsidianYesterday",
-			"ObsidianTomorrow",
-			"ObsidianToggleCheckbox",
-		},
+		cmd = "Obsidian",
 		config = function()
 			vim.api.nvim_create_autocmd("FileType", {
 				pattern = "markdown",
@@ -19,14 +10,23 @@ return {
 					vim.opt_local.conceallevel = 2
 				end,
 			})
+			vim.api.nvim_create_autocmd("User", {
+				pattern = "ObsidianNoteEnter",
+				callback = function(ev)
+					vim.keymap.set("n", "<leader>ch", "<cmd>Obsidian toggle_checkbox<cr>", {
+						buffer = ev.buf,
+						desc = "Toggle checkbox",
+					})
+				end,
+			})
 
 			local vault = require("lib.agent-session").resolve_vault_root()
-			local mappings = require("obsidian.mappings")
 			require("obsidian").setup({
+				legacy_commands = false,
 				workspaces = { { name = "default", path = vault } },
 				notes_subdir = "Pad",
 				new_notes_location = "notes_subdir",
-				disable_frontmatter = true,
+				frontmatter = { enabled = false },
 				note_id_func = function(title)
 					if title then
 						return title:lower():gsub("%s+", "-"):gsub("[^%w%-_]", "")
@@ -36,12 +36,6 @@ return {
 				open_notes_in = "current",
 				ui = { enable = true },
 				picker = { name = "telescope.nvim" },
-				completion = { nvim_cmp = true, min_chars = 2 },
-				mappings = {
-					["gf"] = mappings.gf_passthrough(),
-					["<cr>"] = mappings.smart_action(),
-					["<leader>ch"] = mappings.toggle_checkbox(),
-				},
 			})
 		end,
 	},
