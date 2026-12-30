@@ -16,7 +16,7 @@ return {
 					print_on_error = true,
 				},
 				completion = {
-					source = "cmp",
+					source = "native",
 				},
 				md_files = {
 					"AGENT.md",
@@ -31,5 +31,11 @@ return {
 				_99.stop_all_requests()
 			end, { desc = "99 Stop All" })
 		end,
+	},
+	{
+		"saghen/blink.cmp",
+		optional = true,
+		-- 99's native source owns completion in its prompt buffer; keep blink's menu out of it.
+		opts = { sources = { per_filetype = { ["99prompt"] = {} } } },
 	},
 }

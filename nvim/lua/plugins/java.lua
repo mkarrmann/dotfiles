@@ -181,8 +181,8 @@ return {
 						settings = settings,
 					},
 					settings = settings,
-					capabilities = LazyVim.has("cmp-nvim-lsp")
-							and require("cmp_nvim_lsp").default_capabilities()
+					capabilities = LazyVim.has("blink.cmp")
+							and require("blink.cmp").get_lsp_capabilities()
 						or nil,
 					handlers = {
 						["language/status"] = function(_, result)
