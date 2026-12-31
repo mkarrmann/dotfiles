@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
-# sapphire-local: Run Sapphire (Presto-on-Spark) Java or Velox with the driver on this devvm.
+# sapphire-local: run a Sapphire (Presto-on-Spark) Java or Velox query and read its result.
 #
-# Wraps sapphire-submit.sh with the working "default-mode" recipe (no -l, no -x),
-# runs with the FULL environment by default (do NOT env -i — it strips THRIFT_TLS_CL_CERT_PATH
-# and breaks x509; --env-strip surgically unsets only agent vars if the WS gate ever fires),
-# names the log deterministically, and provides an `extract` subcommand that pulls the
-# "Rows: N\n[...]" result block (all rows) and query ids out of the driver log.
+# Default: the driver runs in a Chronos job under a data project (sapphire-submit.sh -x -a).
+# This is what an agent session must use: Warm Storage refuses the expirations the driver sets on
+# its temp directories when the driver itself carries an agent identity.
+# --devvm-driver: the driver runs on this machine as you (sapphire-submit.sh default mode). For a
+# person in a normal terminal only (debugger, local canary of a config change).
 #
-# Runs are READ-ONLY (SELECT) and safe to run concurrently — use a distinct --log-dir per
-# concurrent run so logs don't collide (handy for determinism / nondeterminism checks).
-#
-# See ~/.claude/skills/sapphire-local-dev/SKILL.md for the full story.
+# See SKILL.md next to this file.
 
 set -uo pipefail
 
@@ -19,76 +16,50 @@ usage() {
 Usage: sapphire-local <subcommand> [options] [-- <extra sapphire-submit args>]
 
 SUBCOMMANDS:
-  velox -n <ns> -f <sql>          Run query under Sapphire Velox (Prestissimo).
-  java  -n <ns> -f <sql>          Run query under Sapphire Java.
-  ab    -n <ns> -f <sql>          Run BOTH Java and Velox, then diff/print results.
-  extract <log>                   Print the full "Rows: N" result block + query ids from a log.
+  velox -n <ns> -f <sql>          Submit the query on Sapphire Velox.
+  java  -n <ns> -f <sql>          Submit the query on Sapphire Java.
+  ab    -n <ns> -f <sql>          Submit it on both (Java, then Velox).
+  access -a <dp> <ns.table>...    Check that data project <dp> can SELECT each table (and INSERT
+                                  into tables given as +ns.table) before you submit.
+  extract <instance-id|log>       Print the "Rows: N" block, query id and state of a Chronos run
+                                  (instance id, with or without the leading x) or of a driver log.
   help                            Show this message.
 
 OPTIONS (velox/java/ab):
-  -n, --namespace <ns>            Sapphire namespace (instagram, ad_delivery, di, ...). Required.
-  -f, --file <sql>                Path to SQL file. Required. NO trailing semicolon.
-  -j, --java-pkg <ver>            presto.spark version (default: stable_fb34).
-  -c, --cpp-pkg <ver>             presto.presto_on_spark_cpp version (default: prestissimo-deployed).
-                                  Velox subcommand sets this automatically; ignored for `java`.
-  -g, --tag <tag>                 Client tag (default: SAPPHIRE_VELOX_SPARK3 for velox, omitted for java).
-      --log-dir <dir>             Where to write the driver log (default: /tmp).
-      --env-strip                 Surgically unset CLAUDE_*/ANTHROPIC_*/FB_AGENT_* (preserving
-                                  cert/krb/build env) before running. Default OFF — only needed if
-                                  your run dies with WSE_INVALID_ARGUMENT (AI-agent WS gate). Do NOT
-                                  use `env -i`; it strips THRIFT_TLS_CL_CERT_PATH and breaks x509.
-      --dry-run                   Print the command that would run, don't execute.
-  --                              Everything after -- is passed through to sapphire-submit.sh
-                                  verbatim (e.g. -s key=val, -e spark.foo=bar). Note: -l and -x
-                                  are rejected here (use a different skill for those).
+  -n, --namespace <ns>            Sapphire namespace (feed, ad_metrics, di, ...). Required.
+  -f, --file <sql>                SQL file. Required. No trailing semicolon.
+  -j, --java-pkg <ver>            presto.spark version. Default: stable_cpp_fb34 for velox
+                                  (production's Velox package, worker bundled), stable_fb34 for java.
+  -c, --cpp-pkg <ver>             presto.presto_on_spark_cpp version, for a Velox worker outside the
+                                  presto.spark package (your own build). Switches the mode to
+                                  NATIVE_EXECUTION_SPARK3_DEV_TEST. Without it velox runs
+                                  NATIVE_EXECUTION_SPARK3_PROD with the worker inside -j.
+  -g, --tag <tag>                 Client tag (default: SAPPHIRE_VELOX_SPARK3 for velox).
+  -a, --data-project <dp>         Chronos run-as data project (default: test_sapphire_velox).
+                                  It, not you, reads and writes the tables: run `access` first.
+      --security-group <sg>       Launcher secure group (default: chronos_secgrp_<dp>).
+      --oncall <oncall>           Billing oncall (default: presto_batch).
+      --log-dir <dir>             Where to write the submit log (default: /tmp).
+      --devvm-driver              Run the driver on this machine as you (people only, see above).
+      --dry-run                   Print the command, run nothing.
+  --                              Passed to sapphire-submit.sh verbatim (-s k=v, -t k=v, -e k=v).
+
+ENVIRONMENT:
+  SAPPHIRE_MANIFOLD_USER          Name of your sapphire_velox_test_queries/tree/<name>_tests folder,
+                                  when `whoami` is not your unixname (e.g. in a container).
 
 EXAMPLES:
-  sapphire-local velox -n instagram -f /tmp/mmc_count.sql
-  sapphire-local java  -n instagram -f /tmp/mmc_count.sql
-  sapphire-local ab    -n instagram -f /tmp/mmc_count.sql
-  sapphire-local velox -n ad_delivery -f /tmp/q.sql -- -s spill_enabled=true -e spark.driver.memory=20g
-  sapphire-local extract /tmp/sapphire_local_velox_20260613_211135.log
-
-  # Test a locally-built Velox (fbpkg build -E presto.presto_on_spark_cpp --yes), not the deployed one:
-  sapphire-local velox -n instagram -f /tmp/q.sql -c <cpp_fbpkg_hash>
-  # Test a locally-built Sapphire Java package:
-  sapphire-local java  -n instagram -f /tmp/q.sql -j <java_fbpkg_hash>
-
-  # Concurrent runs (e.g. determinism check) — give each a distinct log dir:
-  sapphire-local velox -n instagram -f /tmp/q.sql --log-dir /tmp/run2
+  sapphire-local access -a test_sapphire_velox feed.my_input +feed.tmp_me_out
+  sapphire-local velox -n feed -f /abs/q.sql
+  sapphire-local velox -n feed -f /abs/q.sql -j 1508            # pin production's Velox release
+  sapphire-local velox -n feed -f /abs/q.sql -j <java> -c <cpp> # your own builds
+  sapphire-local java  -n feed -f /abs/q.sql -- -s hash_partition_count=64
+  sapphire-local extract x43910106513188719
 EOF
 }
 
 die() { echo "sapphire-local: $*" >&2; exit 2; }
 
-#---- env-strip helper -------------------------------------------------------
-# The warmstorage anti-AI gate (IdentityUtil::getAgentIdentityFromEnv) *can* reject
-# temp-directory creation if it sees CLAUDE_*/ANTHROPIC_*/FB_AGENT_* in the process env.
-#
-# IMPORTANT: do NOT use `env -i` to clear them — that also strips THRIFT_TLS_CL_CERT_PATH
-# (and friends), which is how the Sapphire driver locates your x509 cert. Without it the
-# driver falls back to /var/facebook/x509_identities/client.pem (absent on devservers) and
-# dies with FileNotFoundException. If your x509 cert is already an authorized agent cert
-# (e.g. .../agent_x509/claude_code_$USER.pem), the WS gate does NOT fire and you need no
-# stripping at all — that's the DEFAULT here (full env passthrough, matches a working
-# manual sapphire-submit invocation).
-#
-# Only when --env-strip is passed do we surgically `unset` the agent-prefixed vars while
-# preserving everything else (cert paths, kerberos, build env).
-strip_agent_vars() {
-  [[ "${ENV_STRIP:-}" == "1" ]] || return 0
-  local v stripped=0
-  while IFS='=' read -r v _; do
-    case "$v" in
-      CLAUDE_*|ANTHROPIC_*|FB_AGENT_*) unset "$v" && stripped=1 ;;
-    esac
-  done < <(env)
-  [[ "$stripped" == "1" ]] && echo "sapphire-local: --env-strip: unset CLAUDE_*/ANTHROPIC_*/FB_AGENT_* (preserving THRIFT_TLS_*/x509/krb env)" >&2
-  return 0
-}
-
-#---- repo + script discovery -----------------------------------------------
-# Find the fbsource root the user's pwd is in (handles checkout1/checkout2/checkout3).
 find_fbsource_root() {
   local d="${PWD:-$HOME}"
   while [[ "$d" != "/" ]]; do
@@ -97,8 +68,7 @@ find_fbsource_root() {
     fi
     d="$(dirname "$d")"
   done
-  # Fall back to common locations in priority order.
-  for c in "$HOME/fbsource" "$HOME/checkout1/fbsource" "$HOME/checkout2/fbsource" "$HOME/checkout3/fbsource" "$HOME/checkout4/fbsource"; do
+  for c in "$HOME/fbsource" "$HOME/checkout1/fbsource" "$HOME/checkout2/fbsource" "$HOME/checkout3/fbsource" "$HOME/checkout4/fbsource" "/data/users/${SAPPHIRE_MANIFOLD_USER:-$USER}/fbsource"; do
     if [[ -d "$c/fbcode/fb_sapphire_cpp/scripts" ]]; then
       echo "$c"; return 0
     fi
@@ -107,209 +77,206 @@ find_fbsource_root() {
 }
 
 #---- result extraction ------------------------------------------------------
-# Sapphire prints results to the driver log as:
-#   Rows: N
-#   [val1, val2, ...]   (one bracketed line per row)
-# Print the LAST such block in full (the "Rows: N" line + all N row lines) — earlier
-# "Rows:" hits can be unrelated planner stats, and N can be >1 (per-branch/funnel queries).
+# The driver prints results as "Rows: N" followed by one bracketed line per row. Print the
+# last such block: earlier "Rows:" lines can be planner output.
 rows_block() {
   local log="$1" ln nrows
   ln="$(grep -an '^Rows: [0-9]\+$' "$log" 2>/dev/null | tail -1 | cut -d: -f1)"
   if [[ -z "$ln" ]]; then
-    echo "(no 'Rows: N' result block found — query may have produced no result set, e.g. CTAS)"
+    echo "(no 'Rows: N' block: the query returned no result set, e.g. a CTAS, or did not finish)"
     return 0
   fi
   nrows="$(sed -n "${ln}p" "$log" | grep -oE '[0-9]+')"
-  [[ -n "$nrows" ]] || nrows=1
-  sed -n "${ln},$((ln + nrows))p" "$log"
+  sed -n "${ln},$((ln + ${nrows:-1}))p" "$log"
 }
 
-extract_result() {
+extract_log() {
   local log="$1"
   [[ -f "$log" ]] || die "log not found: $log"
   echo "===== Result ====="
   rows_block "$log"
-  echo
-  echo "===== Presto-on-Spark query id (zero-counter) ====="
+  echo "===== Presto-on-Spark query id ====="
   grep -aoE '[0-9]{8}_[0-9]{6}_00000_[a-z0-9]+' "$log" | sort -u | head -5
-  echo
-  echo "===== Presto EXPLAIN query id (high counter) ====="
-  grep -aoE '[0-9]{8}_[0-9]{6}_[1-9][0-9]+_[a-z0-9]+' "$log" | sort -u | head -5
-  echo
-  echo "===== Exit / failure signals ====="
-  grep -aE 'Spark driver terminated with exit code|EXIT=|unable to fetch tempfs tier|WSE_INVALID_ARGUMENT|Unknown session property|exit code 69' "$log" | tail -10 || true
+  echo "===== Failure signals ====="
+  grep -aoE '(Spark driver terminated with exit code|PrestoException|AUTH_FAILED|AccessDenied|PERMISSION_DENIED|Unknown session property|Query failed)[^\\]{0,300}' "$log" | sort -u | head -5 || true
 }
 
-#---- run helper -------------------------------------------------------------
-# Args:
-#   $1 = engine ("java" or "velox")
-#   $2 = namespace
-#   $3 = sql file
-#   $4 = java pkg (-j)
-#   $5 = cpp pkg (-c)  (empty for java)
-#   $6 = client tag (-g) (empty to omit)
-#   $7 = log file (output)
-#   $8 = dry-run? ("1" / "")
-#   shift 8; then "$@" = extra args to forward verbatim
+# A -x run is a Chronos instance running spark-wrapper. With Global Tetris Routing on, the wrapper
+# starts the driver in a child instance; with it off, the driver runs in the instance itself. The
+# result and the query id are in the driver instance's stdout.
+extract_chronos() {
+  local id="${1#x}" dir parent driver state
+  dir="$(mktemp -d "/tmp/sapphire_local_x${id}.XXXX")"
+  parent="$(meta chronos.job describe --instance-id="$id" --show-children --output=json 2>/dev/null)" \
+    || die "cannot describe Chronos instance $id"
+  state="$(jq -r '"\(.state) exit=\(.exit_code) \(.duration)"' <<<"$parent")"
+  echo "===== Chronos x$id: $state ====="
+  driver="$(jq -r '.children[0].instance_id // empty' <<<"$parent")"
+  driver="${driver:-$id}"
+  meta chronos.job logs --instance-id="$driver" --type=stdout --no-limit --output-file="$dir/stdout.log" >/dev/null 2>&1
+  meta chronos.job logs --instance-id="$driver" --type=stderr --no-limit --output-file="$dir/stderr.log" >/dev/null 2>&1
+  echo "driver: x$driver, logs in $dir"
+  if [[ "$state" != finished* ]]; then
+    echo "(still $state: results appear once it finishes)"
+  fi
+  if [[ "$driver" == "$id" ]]; then
+    # A failure before the driver starts (e.g. GTR_TABLE_NOT_FOUND) is only in the instance message.
+    jq -r '.message // empty' <<<"$parent" | grep -oE '"Error Code":"[A-Z_]+"|Reason: [^\\]*' | head -3
+  fi
+  echo "===== Result ====="
+  rows_block "$dir/stdout.log"
+  echo "===== Presto-on-Spark query id ====="
+  grep -aoE 'Query id: [0-9]{8}_[0-9]{6}_00000_[a-z0-9]+' "$dir/stdout.log" | sort -u
+  echo "===== Failure signals (driver stderr) ====="
+  grep -aoE '(PrestoException|AUTH_FAILED|AccessDenied|PERMISSION_DENIED|WSE_SECURITY|Unknown session property|Query failed|Error Message: |Operator::[A-Za-z]+ failed)[^\\]{0,300}' "$dir/stderr.log" | sort -u | head -5 || true
+}
+
+#---- access check -----------------------------------------------------------
+check_access() {
+  local dp="$1"; shift
+  local rc=0 spec priv ns tb result
+  for spec in "$@"; do
+    priv=SELECT
+    if [[ "$spec" == +* ]]; then priv=INSERT; spec="${spec#+}"; fi
+    ns="${spec%%.*}"; tb="${spec#*.}"
+    [[ "$ns" != "$spec" ]] || die "expected namespace.table, got $spec"
+    result="$(meta dwpermission.hive check --namespace="$ns" --table="$tb" --identity="$dp" \
+      --identity-type=DATA_PROJECT --privilege="$priv" --output=json 2>&1 | jq -r '.result // empty' 2>/dev/null)"
+    printf '%-8s %-60s %s\n' "$priv" "$ns.$tb" "${result:-ERROR (does the table exist?)}"
+    [[ "$result" == SUCCESS ]] || rc=1
+  done
+  return "$rc"
+}
+
+#---- submit -----------------------------------------------------------------
 run_engine() {
-  local engine="$1" ns="$2" sql="$3" jpkg="$4" cpkg="$5" tag="$6" log="$7" dryrun="$8"
-  shift 8
+  local engine="$1" log="$2"; shift 2
+  local root submit
+  root="$(find_fbsource_root)" || die "no fbsource checkout found (cd into one)"
+  submit="$root/fbcode/fb_sapphire_cpp/scripts/sapphire-submit.sh"
+  [[ -f "$submit" ]] || die "missing $submit"
 
-  local root
-  root="$(find_fbsource_root)" || die "couldn't locate fbsource root (no fbcode/fb_sapphire_cpp/scripts found in pwd ancestry or ~/checkout*/fbsource)"
-  local submit="$root/fbcode/fb_sapphire_cpp/scripts/sapphire-submit.sh"
-  [[ -x "$submit" ]] || die "sapphire-submit.sh not executable at $submit"
+  local -a cmd=(bash "$submit" --spark3 -n "$ns" -f "$sql")
+  local jp="$jpkg" mode=""
+  if [[ "$engine" == velox ]]; then
+    jp="${jp:-stable_cpp_fb34}"
+    if [[ -n "$cpkg" ]]; then cmd+=(-c "$cpkg"); else mode=NATIVE_EXECUTION_SPARK3_PROD; fi
+    cmd+=(-g "${tag:-SAPPHIRE_VELOX_SPARK3}")
+    # sapphire-submit.sh sets these only when -c is given.
+    [[ -z "$cpkg" ]] && cmd+=(-s spill_enabled=true -s join_spill_enabled=true)
+  else
+    jp="${jp:-stable_fb34}"
+    [[ -n "$tag" ]] && cmd+=(-g "$tag")
+  fi
+  cmd+=(-j "$jp")
+  [[ -n "$mode" ]] && cmd+=(-m "$mode")
+  if [[ -z "$devvm" ]]; then
+    cmd+=(-x -a "$dp" --security-group "${secgrp:-chronos_secgrp_$dp}" --oncall "$oncall")
+  else
+    cmd+=(--oncall "$oncall")
+  fi
+  cmd+=("${extra[@]}")
 
-  [[ -f "$sql" ]] || die "sql file not found: $sql"
-  # Reject trailing ; (sapphire wraps in EXPLAIN as single statement; ; breaks parser).
-  if grep -qE ';[[:space:]]*$' "$sql"; then
-    die "sql file ends with ';' which breaks sapphire's EXPLAIN wrapper. Remove the trailing semicolon."
+  local -a envp=()
+  local shim_dir=""
+  if [[ -n "${SAPPHIRE_MANIFOLD_USER:-}" && "$SAPPHIRE_MANIFOLD_USER" != "$(whoami)" ]]; then
+    # HACK: with -x, sapphire-submit.sh uploads the SQL to sapphire_velox_test_queries/tree/$(whoami)_tests.
+    shim_dir="$(mktemp -d)"
+    printf '#!/bin/sh\necho %s\n' "$SAPPHIRE_MANIFOLD_USER" > "$shim_dir/whoami"
+    chmod +x "$shim_dir/whoami"
+    envp=(env "PATH=$shim_dir:$PATH" "USER=$SAPPHIRE_MANIFOLD_USER" "LOGNAME=$SAPPHIRE_MANIFOLD_USER")
   fi
 
-  # Build arg list.
-  local -a cmd=(bash "$submit" --spark3 -j "$jpkg" -n "$ns" -f "$sql")
-  if [[ -n "$cpkg" ]]; then
-    cmd+=(-c "$cpkg")
-  fi
-  if [[ -n "$tag" ]]; then
-    cmd+=(-g "$tag")
-  fi
-  # Forwarded extras.
-  cmd+=("$@")
-
-  echo "sapphire-local: engine=$engine"
-  echo "sapphire-local: fbsource=$root"
+  echo "sapphire-local: engine=$engine driver=$([[ -n "$devvm" ]] && echo devvm || echo "chronos as $dp")"
   echo "sapphire-local: log=$log"
   echo "sapphire-local: cmd=${cmd[*]}"
-  echo "sapphire-local: starting at $(date -Is) ..."
-
-  if [[ "$dryrun" == "1" ]]; then
-    echo "sapphire-local: DRY RUN — not executing."
+  if [[ -n "$dryrun" ]]; then
+    echo "sapphire-local: dry run, nothing submitted"
     return 0
   fi
 
-  local started ended rc
-  started="$(date +%s)"
-  ( cd "$root" && "${cmd[@]}" ) > "$log" 2>&1
-  rc=$?
-  ended="$(date +%s)"
-
-  echo "sapphire-local: finished at $(date -Is) (wall=$((ended - started))s, EXIT=$rc)"
-  echo
-  extract_result "$log"
-  return "$rc"
+  # buck2 run @//mode/opt (the Chronos helper) resolves only from fbcode/.
+  ( cd "$root/fbcode" && "${envp[@]}" "${cmd[@]}" ) > "$log" 2>&1
+  local rc=$?
+  [[ -n "$shim_dir" ]] && rm -rf "$shim_dir"
+  if [[ -n "$devvm" ]]; then
+    echo "sapphire-local: EXIT=$rc"
+    extract_log "$log"
+    return "$rc"
+  fi
+  local inst
+  inst="$(grep -oE 'bunny/\?q=x[0-9]+' "$log" | tail -1 | grep -oE 'x[0-9]+')"
+  if [[ "$rc" -ne 0 || -z "$inst" ]]; then
+    echo "sapphire-local: submit failed (EXIT=$rc), see $log"
+    tail -20 "$log"
+    return 1
+  fi
+  echo "sapphire-local: submitted $inst: https://www.internalfb.com/intern/chronos/lucky/?query=${inst#x}"
+  echo "sapphire-local: when it leaves running: sapphire-local extract $inst"
 }
 
 #---- subcommand parsing -----------------------------------------------------
 [[ $# -ge 1 ]] || { usage >&2; exit 2; }
-
 sub="$1"; shift
 
 case "$sub" in
   help|-h|--help) usage; exit 0 ;;
   extract)
-    [[ $# -ge 1 ]] || die "extract requires <log> path"
-    extract_result "$1"
-    exit 0
-    ;;
-  java|velox|ab) ;;  # handled below
+    [[ $# -eq 1 ]] || die "extract takes one Chronos instance id or log path"
+    if [[ "$1" =~ ^x?[0-9]+$ ]]; then extract_chronos "$1"; else extract_log "$1"; fi
+    exit 0 ;;
+  access)
+    [[ "${1:-}" == -a || "${1:-}" == --data-project ]] || die "usage: access -a <dp> <ns.table>..."
+    dp="$2"; shift 2
+    [[ $# -ge 1 ]] || die "name at least one table"
+    check_access "$dp" "$@"
+    exit $? ;;
+  java|velox|ab) ;;
   *) die "unknown subcommand: $sub (try 'sapphire-local help')" ;;
 esac
 
-# Parse options for java/velox/ab.
-ns=""
-sql=""
-jpkg="stable_fb34"
-cpkg=""
-tag=""
-log_dir="/tmp"
-dryrun=""
-ENV_STRIP="${ENV_STRIP:-}"
-
+ns="" sql="" jpkg="" cpkg="" tag="" log_dir="/tmp" dryrun="" devvm=""
+dp="test_sapphire_velox" secgrp="" oncall="presto_batch"
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -n|--namespace) ns="$2"; shift 2 ;;
-    -f|--file)      sql="$2"; shift 2 ;;
-    -j|--java-pkg)  jpkg="$2"; shift 2 ;;
-    -c|--cpp-pkg)   cpkg="$2"; shift 2 ;;
-    -g|--tag)       tag="$2"; shift 2 ;;
-       --log-dir)   log_dir="$2"; shift 2 ;;
-       --env-strip) ENV_STRIP=1; shift ;;
-       --dry-run)   dryrun=1; shift ;;
-    --)             shift; break ;;
-    -h|--help)      usage; exit 0 ;;
-    *) die "unknown option: $1 (use -- before sapphire-submit passthrough args)" ;;
+    -n|--namespace)    ns="$2"; shift 2 ;;
+    -f|--file)         sql="$2"; shift 2 ;;
+    -j|--java-pkg)     jpkg="$2"; shift 2 ;;
+    -c|--cpp-pkg)      cpkg="$2"; shift 2 ;;
+    -g|--tag)          tag="$2"; shift 2 ;;
+    -a|--data-project) dp="$2"; shift 2 ;;
+    --security-group)  secgrp="$2"; shift 2 ;;
+    --oncall)          oncall="$2"; shift 2 ;;
+    --log-dir)         log_dir="$2"; shift 2 ;;
+    --devvm-driver)    devvm=1; shift ;;
+    --dry-run)         dryrun=1; shift ;;
+    --)                shift; break ;;
+    -h|--help)         usage; exit 0 ;;
+    *) die "unknown option: $1 (put sapphire-submit args after --)" ;;
   esac
 done
+extra=("$@")
 
-# Validate.
 [[ -n "$ns"  ]] || die "missing -n/--namespace"
 [[ -n "$sql" ]] || die "missing -f/--file"
-
-# Reject -l / -x in the passthrough — they defeat the purpose of this skill.
-for a in "$@"; do
+[[ "$sql" == /* ]] || sql="$PWD/$sql"
+[[ -f "$sql" ]] || die "sql file not found: $sql"
+grep -qE ';[[:space:]]*$' "$sql" && die "remove the trailing semicolon from $sql"
+for a in "${extra[@]}"; do
   case "$a" in
-    -l|--local) die "rejecting passthrough '$a' — '-l' is broken for this purpose; that's why this skill exists. See SKILL.md." ;;
-    -x|--remote) die "rejecting passthrough '$a' — for remote Chronos runs use the sapphire-e2e-test skill." ;;
+    -l) die "-l (local mode) does not work for this; see SKILL.md" ;;
+    -x|-a|--security-group|--oncall) die "$a is set by sapphire-local; use its own options" ;;
   esac
 done
 
-export ENV_STRIP
-# Surgically unset agent env vars only if --env-strip was passed (default: full env passthrough).
-strip_agent_vars
-
-# Defaults by engine.
 ts="$(date +%Y%m%d_%H%M%S)"
 case "$sub" in
-  velox)
-    [[ -n "$cpkg" ]] || cpkg="prestissimo-deployed"
-    [[ -n "$tag"  ]] || tag="SAPPHIRE_VELOX_SPARK3"
-    log="${log_dir}/sapphire_local_velox_${ts}.log"
-    run_engine "velox" "$ns" "$sql" "$jpkg" "$cpkg" "$tag" "$log" "$dryrun" "$@"
-    exit $?
-    ;;
-  java)
-    # No -c → Java-only execution.
-    cpkg=""
-    log="${log_dir}/sapphire_local_java_${ts}.log"
-    run_engine "java" "$ns" "$sql" "$jpkg" "$cpkg" "$tag" "$log" "$dryrun" "$@"
-    exit $?
-    ;;
+  velox|java)
+    run_engine "$sub" "$log_dir/sapphire_local_${sub}_${ts}.log"
+    exit $? ;;
   ab)
-    # Run Java first (typically the control), then Velox (the test).
-    log_java="${log_dir}/sapphire_local_java_${ts}.log"
-    log_velox="${log_dir}/sapphire_local_velox_${ts}.log"
-
-    echo "########## sapphire-local ab: JAVA leg ##########"
-    run_engine "java"  "$ns" "$sql" "$jpkg" "" "$tag" "$log_java" "$dryrun" "$@"
-    rc_java=$?
-
-    echo
-    echo "########## sapphire-local ab: VELOX leg ##########"
-    velox_cpkg="${cpkg:-prestissimo-deployed}"
-    velox_tag="${tag:-SAPPHIRE_VELOX_SPARK3}"
-    run_engine "velox" "$ns" "$sql" "$jpkg" "$velox_cpkg" "$velox_tag" "$log_velox" "$dryrun" "$@"
-    rc_velox=$?
-
-    echo
-    echo "########## sapphire-local ab: SUMMARY ##########"
-    echo "Java  log: $log_java  (EXIT=$rc_java)"
-    echo "Velox log: $log_velox (EXIT=$rc_velox)"
-    echo
-    # Always print both engines' full result blocks (handles multi-row / multi-column).
-    echo "--- Java result ---";  rows_block "$log_java"
-    echo "--- Velox result ---"; rows_block "$log_velox"
-    echo
-    # If both are a single scalar, also compute the diff for convenience.
-    java_val="$(grep -aA1 '^Rows: 1$' "$log_java"  2>/dev/null | tail -1 | grep -oE '^\[-?[0-9]+\]$' | tr -d '[]' || true)"
-    velox_val="$(grep -aA1 '^Rows: 1$' "$log_velox" 2>/dev/null | tail -1 | grep -oE '^\[-?[0-9]+\]$' | tr -d '[]' || true)"
-    if [[ -n "$java_val" && -n "$velox_val" ]]; then
-      echo "DIFF (Java - Velox): $((java_val - velox_val))"
-    else
-      echo "(multi-column/multi-row result — compare the rows above; no single-scalar diff)"
-    fi
-    # Overall exit = nonzero if either leg failed.
+    run_engine java "$log_dir/sapphire_local_java_${ts}.log"; rc_java=$?
+    run_engine velox "$log_dir/sapphire_local_velox_${ts}.log"; rc_velox=$?
     [[ "$rc_java" -eq 0 && "$rc_velox" -eq 0 ]]
-    exit $?
-    ;;
+    exit $? ;;
 esac

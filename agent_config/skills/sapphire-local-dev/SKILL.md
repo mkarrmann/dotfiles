@@ -1,91 +1,95 @@
 ---
 name: sapphire-local-dev
-description: Run Sapphire (Presto-on-Spark) queries with the driver on your devvm — works for both Sapphire Java and Sapphire Velox (Prestissimo). Use when you want fast iteration without Chronos round-trip, or to reproduce/debug a verifier finding under your own identity. Covers the working "default-mode" recipe (no `-l`, no `-x`), why naive `-l` doesn't work, and how to extract the result. Sibling to `sapphire-e2e-test` (which targets remote Chronos via `-x` for full pre-land validation).
+description: >-
+  Run a Sapphire (Presto-on-Spark) Java or Velox query yourself, agents included, and read its result. `sapphire-local` submits it as a Chronos job under a data project (`sapphire-submit.sh -x -a`), which is the only way an agent session can run the Sapphire driver. Covers checking the data project's table access first, cross-namespace reads and writes, pinning production or your own packages, Java vs Velox A/B, reading the result from Chronos, waiting without polling, session properties, per-operator stats, and debugging Java-vs-Velox mismatches. Use for ad-hoc Sapphire queries, verifier repros, replays of production Sapphire writes, and testing a custom presto.spark / presto_on_spark_cpp build.
 allowed-tools: Bash
 ---
 
-# Sapphire Local Dev
+# Running Sapphire queries
 
 ## Overview
 
-Run Sapphire end-to-end with the **driver on your devvm** (executors still run on a real Spark cluster, e.g. `dw-nha-spark`) — no Chronos, no Manifold bucket grants. This is the right mode for fast iteration, ad-hoc verification, reproducing a verifier finding under your own identity, or any debugging that benefits from being able to attach to / `printf` the driver.
+`sapphire-local` (next to this file) wraps `fbcode/fb_sapphire_cpp/scripts/sapphire-submit.sh`. By default it submits the query with `-x`: the script uploads the SQL to Manifold and registers a one-off Chronos job whose driver runs **as a data project**, not as you. Executors run on the regional `dw-<region>-spark` cluster either way.
 
-**Key script:** `~/.claude/skills/sapphire-local-dev/sapphire-local` — wraps `sapphire-submit.sh` with the working flag combo, optional `env -i` for the WS AI-agent gate, and an `extract` subcommand that pulls the row-count result out of the log.
+**Agents must use this default.** When the driver runs in an agent session, Warm Storage refuses the expirations it sets on its temp directories (`AI agents are not allowed to set expiration times on directories`, `WSE_SECURITY_AUTHORIZATION_CHECK_DENY`). Never strip agent environment variables or otherwise hide the agent identity to get past that. `--devvm-driver` (the driver on this machine, as you) is for a person in a normal terminal who wants to attach a debugger or canary a config change locally.
 
-**Related skills:**
+Verified 2026-12-31 from an agent session (Velox and Java, production and custom packages, a scratch CTAS read back by the agent): see [the test runs](#verified-2026-12-31).
 
-- `sapphire-e2e-test` — Chronos-backed (`-x`) remote runs for full pre-land E2E validation. Use that when you specifically need a Chronos artifact / production-like cluster placement, and have bucket access.
-- `sapphire-debugging`, `sapphire-debugging-ies` — investigation patterns.
-- `presto-local-dev` — local Java/Prestissimo (non-Spark) coordinator+worker for interactive Presto dev.
-
-## TL;DR — the working command
+## TL;DR
 
 ```bash
-sapphire-local velox -n instagram -f /tmp/myquery.sql           # Velox (Prestissimo)
-sapphire-local java  -n instagram -f /tmp/myquery.sql           # Java
-sapphire-local extract /tmp/sapphire_local_YYYYMMDD_HHMMSS.log  # pull "Rows: N\n[value]" out
+S=<this skill's directory>/sapphire-local
+$S access -a test_sapphire_velox di.presto_query_statistics +ad_metrics.tmp_me_out   # can the data project read/write them?
+$S velox -n ad_metrics -f /abs/q.sql          # prints x<instance id>; returns at once
+$S extract x<instance id>                      # after it finishes: Rows block, query id, errors
 ```
 
-The script wraps the **no-`-l`, no-`-x` "default-mode" recipe** (see [Why default mode works](#why-default-mode-works-and--l-doesnt)). Driver runs on this devvm; executors run on `dw-nha-spark`. Wall-clock is ~6–15 min depending on the query.
+Run it from inside an fbsource checkout (or have one at `~/fbsource`, `~/checkout*/fbsource` or `/data/users/<you>/fbsource`). Submitting takes about a minute; the job takes 5–10 min for a small query. Wait for it as below, never with a sleep loop.
 
-## Quick Reference
+### Where the script is
 
-| Task                                 | Command                                                                                     |
-| ------------------------------------ | ------------------------------------------------------------------------------------------- |
-| Velox (Prestissimo) run              | `sapphire-local velox -n <ns> -f <sql>`                                                     |
-| Java run                             | `sapphire-local java -n <ns> -f <sql>`                                                      |
-| Java vs Velox A/B (both, same query) | `sapphire-local ab -n <ns> -f <sql>`                                                        |
-| Pull result count from a log         | `sapphire-local extract <log>`                                                              |
-| Pass extra `sapphire-submit.sh` args | `sapphire-local velox -n <ns> -f <sql> -- -s spill_enabled=true -e spark.driver.memory=20g` |
+Metamate's skill catalog does not carry the script, only this file. Use, in order:
 
-`sapphire-local --help` prints full usage.
+1. the `sapphire-local` next to this file, if there is one;
+2. `~/dotfiles/agent_config/skills/sapphire-local-dev/sapphire-local` on Matt's devservers (CCO, FTW);
+3. on a fresh container, `sapphire-submit.sh` directly, from `fbcode/` of an fbsource checkout:
 
-## When to use this vs `sapphire-e2e-test` (`-x`)
-
-|                       | This skill (`sapphire-local`, default mode)                                                                  | `sapphire-e2e-test` (`-x` Chronos)                                                                                    |
-| --------------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| **Driver location**   | Your devvm                                                                                                   | Chronos pod                                                                                                           |
-| **Executors**         | Real Spark cluster (`dw-nha-spark`)                                                                          | Real Spark cluster                                                                                                    |
-| **Identity**          | `USER:mkarrmann` (yours)                                                                                     | `chronos_secgrp_team_bigcompute` etc.                                                                                 |
-| **Setup needed**      | None — works out of the box                                                                                  | Manifold `sapphire_velox_test_queries` bucket grant from `sapphire` oncall, + Chronos Data Project ACL                |
-| **Best for**          | Fast iteration, ad-hoc verification, reproducing verifier findings under your identity, debugging the driver | Pre-land E2E validation, production-like cluster placement, anything that must run as the canonical Sapphire identity |
-| **Wall-clock**        | Same                                                                                                         | Same                                                                                                                  |
-| **Result visibility** | In your local log (`Rows: N\n[value]`)                                                                       | Wand / Scuba via the Chronos job id                                                                                   |
-
-Both produce **two Presto query ids** (high-counter EXPLAIN on prod coordinator, zero-counter Presto-on-Spark execution). The EXPLAIN is the citable one for diff test plans.
-
-## Why default mode works (and `-l` doesn't)
-
-The naive instinct is "run locally = use `-l`". **Don't.** Here's why, distilled from a long debugging arc:
-
-**`-l` (LocalMode):**
-
-- Forces `spark.master=local[8]` (executors run as threads in the driver JVM on devvm).
-- Activates the canary **"Disable Trusted Env and GTR for non-chronos environment"** → `spark.gtr.client.enabled=false`.
-- The driver hardcodes `spark.remote.io.rootDir=file:////` via `DRIVER_OTHER` (programmatic, not gated on `spark.remote.io.enabled`). This breaks `TempfsTierResolver.getTempFsTier()` (regex `^[^:]+://(?<tier>[^/]+)` finds nothing between the slashes), which forces `PrestoFacebookSparkPipeline.configureTempfsTier` to bind `GlobalTetrisTempfsTierProvider` instead of `StaticTempfsTierProvider`.
-- That GTR client then fails (trusted env is off locally), and the cause is **swallowed** at `GlobalTetrisTempfsTierProvider:128` (catches `Throwable`, rethrows `t.getCause()` which is null). Symptom: `unable to fetch tempfs tier` with no stack-trace cause.
-- Workarounds (`-e spark.remote.io.enabled.lmOverride=true`, `-e spark.fb.only.tetris.dataCenter=nha0`, `-e spark.remote.io.rootDir=ws://...`) each clear one layer but the next still bites. There is no config-only fix for `-l`.
-
-**Default mode (no `-l`, no `-x`):**
-
-- `sapphire-submit.sh` falls through to its default branch (~line 735) which runs `spark-wrapper` directly on your devvm.
-- spark-wrapper computes `spark.remote.io.rootDir = ws://ws.dw.<region>0dw0/spark` from tetris.
-- `TempfsTierResolver.getTempFsTier()` returns the real tier → `StaticTempfsTierProvider` is bound → **no GTR call at all**.
-- The driver runs on devvm under your identity. Executors are placed on a real Spark cluster.
-- Net effect: everything just works. Same data, same execution engine, same result format as `-x` — just without the Chronos round-trip.
-
-(Recorded in `~/checkout2/fbsource/fbcode/datainfra/presto/.claude/skills/sv3-canary-rule-e2e-test/SKILL.md`, which discovered the recipe via ~2 days of debugging in T265180231 / T265811138.)
-
-## Result extraction
-
-Sapphire prints query results to the driver log in this format:
-
-```
-Rows: 1
-[90737]
+```bash
+cd <fbsource>/fbcode && bash fb_sapphire_cpp/scripts/sapphire-submit.sh --spark3 -x \
+  -a test_sapphire_velox --security-group chronos_secgrp_test_sapphire_velox --oncall presto_batch \
+  -n <ns> -f /abs/q.sql -j stable_cpp_fb34 -m NATIVE_EXECUTION_SPARK3_PROD -g SAPPHIRE_VELOX_SPARK3 \
+  -s spill_enabled=true -s join_spill_enabled=true
 ```
 
-For a `SELECT count(*)` the value `[90737]` is the count. Multi-row / multi-column results print one bracketed, **comma-separated** line per row under `Rows: N`, e.g.:
+   It prints `Launched chronos job instance: ...?q=x<id>`. When it finishes, `meta chronos.job describe --instance-id=<id> --show-children --output=json` names the driver instance (the first child, or `<id>` itself if there is none), and `meta chronos.job logs --instance-id=<driver> --type=stdout --no-limit` holds the `Rows:` block and `Query id:`. In a container, `whoami` is not your unixname, so the script uploads the SQL to `sapphire_velox_test_queries/tree/<container user>_tests`; that works only if that folder exists, so prefer copying the script from a devserver.
+
+## Quick reference
+
+| Task | Command |
+| --- | --- |
+| Velox, production package (worker bundled) | `sapphire-local velox -n <ns> -f <sql>` |
+| Velox, pinned production release | `sapphire-local velox -n <ns> -f <sql> -j 1508` |
+| Velox, your own Java + C++ builds | `sapphire-local velox -n <ns> -f <sql> -j <java> -c <cpp>` |
+| Java | `sapphire-local java -n <ns> -f <sql>` |
+| Both (Java, then Velox) | `sapphire-local ab -n <ns> -f <sql>` |
+| Check table access of the run-as data project | `sapphire-local access -a <dp> ns.t1 ns.t2 +ns.out` |
+| Result of a Chronos run | `sapphire-local extract x<id>` |
+| Extra `sapphire-submit.sh` args | `sapphire-local velox ... -- -s hash_partition_count=64 -t max_split_size=64MB -e spark.foo=bar` |
+| Print the command only | add `--dry-run` |
+
+## Who runs the query: the data project
+
+The Chronos job runs as `-a <data project>` (default `test_sapphire_velox`, secure group `chronos_secgrp_<dp>`, billing oncall `presto_batch`). **That data project, not you, reads the inputs and writes any output**, and its grants differ from yours. For example, on 2026-12-31 `test_sapphire_velox` could read `di.presto_query_statistics`, `instagram.dim_ig_users` and `ad_metrics.test_mkarrmann_*` but not `di.data_warehouse_query_log`, which Matt can.
+
+- Check every input (and `+` every output you write into) with `sapphire-local access -a <dp> ...` before submitting. It runs `meta dwpermission.hive check --identity-type=DATA_PROJECT`.
+- To use another data project you are a member of, pass `-a <dp>` (and `--security-group` if its secure group is not `chronos_secgrp_<dp>`). Check membership with `meta amp.acl check-access --type=DATA_PROJECT --name=<dp> --action=users`.
+- **Never pick `hive` or `presto` on your own.** They are warehouse super-user identities that can read tables the person cannot; ask the person before using one for a run, and say why.
+- A table the data project cannot read is a gap to report, not a reason to switch identities silently.
+
+## Namespaces: reads and writes
+
+Sapphire refuses cross-namespace queries: `Cross namespace queries are not allowed in this cluster. The query namespace is X, but the table namespace is Y`.
+
+- **Write only into the job's namespace** (`-n`). A CTAS into `ad_metrics.t` needs `-n ad_metrics`.
+- **Read other namespaces with link names**: `FROM "presto_query_statistics:di"`, not `FROM di.presto_query_statistics`. With a plain qualified name, Global Tetris Routing fails first with `GTR_TABLE_NOT_FOUND` (it looks the table up in the job's namespace); turning routing off (`-e wrapper.gtr.force.enabled=false`) only reaches the cross-namespace error.
+- Scratch tables: `CREATE TABLE <ns>.tmp_<you>_<name> WITH (retention_days = 1, oncall = '<oncall>') AS ...`, with a unique name. `access_restriction = 'owners_only'` works; see the verified runs for who can read it back.
+
+## Waiting and reading the result
+
+`sapphire-local` returns as soon as Chronos accepts the job and prints `x<instance id>`. To be woken when it finishes, watch its state (see the `waiting-without-polling` skill), from the machine that will stay in the session:
+
+```bash
+meta signals.subscription create --name=sapphire-<id> --deliver-to=session:$AGENTCLOUD_SESSION_ID \
+  --watch='chronos.job describe' --columns=state -- --instance-id=<id>
+```
+
+Then `sapphire-local extract x<id>`. It finds the instance that ran the driver (a child instance when Global Tetris Routing is on; the instance itself when it is off), downloads its stdout and stderr to `/tmp/sapphire_local_x<id>.*`, and prints:
+
+- the last `Rows: N` block (all N rows; a CTAS prints the written row count),
+- the Presto-on-Spark query id (`YYYYMMDD_HHMMSS_00000_xxxxx`), for `presto_queries`, operator stats and Spark Scuba,
+- a failure reason: from the instance message for failures before the driver starts (e.g. `GTR_TABLE_NOT_FOUND`), else from the driver's stderr.
+
+Results print one bracketed, comma-separated line per row:
 
 ```
 Rows: 3
@@ -94,57 +98,15 @@ Rows: 3
 [b3_carousel_video, 3855]
 ```
 
-`sapphire-local extract <log>` prints the **entire** last `Rows: N` block (all N rows) plus the query ids — so multi-row decomposition queries (per-branch counts, predicate funnels) are read directly from the run output.
+For a CTAS, read the table afterwards with `presto` or `meta presto.query execute`.
 
-The Presto-on-Spark execution **query id** (zero-counter, `YYYYMMDD_HHMMSS_00000_xxxxx`) is also extracted — useful for Scuba lookups in `presto_on_spark_runtime`. The high-counter id is the prod EXPLAIN (citable in Wand / diff test plans).
+## Packages
 
-## Java vs Velox A/B
-
-`sapphire-local ab -n <ns> -f <sql>` runs the same query under both engines back-to-back, then prints both results side-by-side:
-
-```
-=== Java   (log: /tmp/sapphire_local_java_...)  ===
-Rows: 1
-[505790205]
-qid: 20260614_040523_00000_qdktv
-
-=== Velox  (log: /tmp/sapphire_local_velox_...) ===
-Rows: 1
-[505774038]
-qid: 20260614_051144_00000_xkr7d
-
-DIFF: Java - Velox = +16167
-```
-
-This is the canonical pattern for reproducing a Sapphire verifier `ROW_COUNT_MISMATCH` locally. (The `ab` summary prints both engines' full result blocks; it only computes a numeric `DIFF` when both are a single scalar — for multi-column rows, compare the printed rows.)
-
-## What it touches (safety)
-
-These runs are **read-only and do not write to production**:
-
-- **Read** the source Hive tables (you need read access; runs as `USER:$USER`).
-- **EXPLAIN** on a prod Presto coordinator (`presto.prod_explain.coordinator.https`) — planning only, no execution, same as the Presto UI's EXPLAIN.
-- **Write TTL'd scratch** to your own warmstorage temp dirs (`ws://…/spark/<uuid>`, auto-expiring) — query-execution spill/broadcast, not any prod table.
-- Driver runs locally on your devvm; executors on the regional `dw-<region>-spark` cluster.
-
-The only thing that writes a table is if **your SQL** is a `CTAS`/DML — a plain `SELECT` never does. Worst-case failure is a wasted run, not data loss.
-
-## Concurrency & determinism
-
-Because runs are read-only, **multiple runs can execute concurrently** (different jobs on the shared Spark cluster, unique per-run temp dirs). This is useful for **determinism checks** — run the same query 2–3× (or concurrently) to see if a result is stable. Caveats:
-
-- Give each concurrent run a **distinct `--log-dir`** (the auto log name is second-granularity; two same-engine runs started in the same second would clobber each other's log).
-- `/tmp/cosco_service_helper.log` is a **fixed path** both drivers redirect log4j to → it gets interleaved across concurrent runs. Only matters when debugging a _failed_ run; the per-run stdout log (where results land) is separate and safe.
-- Two ~15 GB driver JVMs + local Cosco services on one devvm is usually fine; if one fails on resource/port contention it fails cleanly — just rerun.
-
-## Testing local code changes (vs the deployed packages)
-
-By default this runs **deployed/released** packages — `-j stable_fb34` resolves to the stable `presto.spark` build and `-c prestissimo-deployed` is a **moving tag pointing at the currently-deployed prod Prestissimo** (it can lag Velox trunk). So a repro here is against _prod_, and a bug seen here might already be fixed on trunk but not deployed.
-
-To test your **own build** instead:
-
-- **C++ / Velox** (e.g. to check if trunk fixes a Velox bug): `cd fbcode && fbpkg build -E presto.presto_on_spark_cpp --yes` → pass the hash: `sapphire-local velox -n <ns> -f <q> -c <hash>`.
-- **Java** (`presto-trunk` / `presto-facebook-trunk` changes): build a `presto.spark` fbpkg, then run `sapphire-local java -n <ns> -f <q> -j <hash>` (or `ab -j <hash>`), or `sapphire-submit.sh -j <hash> -c <matching cpp hash> -x`. Agent sessions can do the build themselves; see the recipe below.
+- **Velox default:** `-j stable_cpp_fb34` in `NATIVE_EXECUTION_SPARK3_PROD` mode, which runs the C++ worker that ships inside the `presto.spark` package, as production does. Production's hourly jobs report their version in Scuba `spark_app_metrics.sapphire_version` (e.g. `presto.spark:1508`); pass it as `-j 1508` to match.
+- **Your own C++ build:** `-c <presto.presto_on_spark_cpp hash>` switches to `NATIVE_EXECUTION_SPARK3_DEV_TEST` with that worker. Pair it with the Java release it was built against (e.g. `-j 1508 -c <edge289 cpp>`). `presto_on_spark_cpp` ephemerals expire after about two weeks; `fbpkg versions presto.presto_on_spark_cpp | head` shows live ones. The old `-c prestissimo-deployed` tag no longer exists.
+- **Java default:** `-j stable_fb34`. Use a `*_fb34` or `*-spark3` package; a Spark 2 build fails with `NoSuchMethodError: scala.collection.mutable.WrappedArray`.
+- Pin exact hashes for comparisons: tags move.
+- `sapphire-submit.sh` forces `spark.driver.memory=15g` after your flags. For a bigger driver, use a patched copy of the script (e.g. `~/scratch/smvs/full/sapphire-submit.patched.sh`); it supports `-x` too.
 
 ### Recipe: stock `presto.spark` + your Java patch (ephemeral fbpkg)
 
@@ -179,9 +141,22 @@ Used successfully 2026-10 for planner A/Bs on Sapphire Velox. Building a new dir
    - `launcher.jar` reports `<ver>`;
    - the jar holding your changed class differs from stock (`javap -c` shows the change);
    - the rest of `lib/` matches your build.
-7. **Run** with `sapphire-submit.sh --spark3 -j <your hash> -c <stock cpp hash> -x ...`. Keep the same `-c` as the baseline arm, so only Java differs.
+7. **Run** with `sapphire-local velox -n <ns> -f <sql> -j <your hash> -c <stock cpp hash>`. Keep the same `-c` as the baseline arm, so only Java differs.
 
 Comparing deployed vs your build is how you decide "file a new Velox bug" vs "an existing fix just needs deploying."
+
+## Java vs Velox A/B
+
+`sapphire-local ab -n <ns> -f <sql>` submits the query on Java, then on Velox, and prints both instance ids. `extract` each when it finishes and compare the `Rows` blocks. This is the canonical way to reproduce a Sapphire verifier `ROW_COUNT_MISMATCH`.
+
+## What it touches (safety)
+
+- **Reads** the input tables as the data project.
+- **EXPLAIN** on a production Presto coordinator (planning only).
+- **Writes** TTL'd temp directories (Cosco shuffle, broadcast, spill) under the job's own identity, and the query text to `sapphire_velox_test_queries/tree/<you>_tests/` (3-day TTL).
+- Writes a table only if **your SQL** is a CTAS or DML. Keep those to uniquely named scratch tables with a short `retention_days`; never write production tables this way.
+
+Runs are independent Chronos jobs, so several can run at once (e.g. a determinism check). History-based tuning sizes executor containers from earlier runs with the same app name; give a run whose memory needs differ its own with `-- -e spark.app.name.override=<name>`.
 
 ## Session properties: system (`-s`) vs catalog (`-t`)
 
@@ -205,7 +180,11 @@ Comparing deployed vs your build is how you decide "file a new Velox bug" vs "an
 - **Stage stats:** `di.presto_query_stage_stats_inc_archive`: `tasks`, `total_cpu_time_ms`, and a per-task `cpu_distribution` (p25…max).
 - **Busy threads per task** = stage native CPU ÷ the sum of Spark task run time. Take the run times from Scuba `spark_stage_metrics` (`app_id`, `executor_run_time_ms`, submission and completion times; real-time). Spark stage ids count from the leaves while Presto fragment ids count from the root, so match them by `num_tasks`.
 - **Spark's `executor_cpu_time_ms` excludes Velox CPU.** The native worker is a separate C++ process, so that number is mostly JVM warm-up. Don't use it as a parallelism measure.
-- **Driver log:** with `-e wrapper.gtr.enabled=false -e wrapper.gtr.force.enabled=false`, the driver log (plan, query id) is in the Chronos **parent** instance's `meta chronos.job logs`, not in `_launcher_child`.
+- **Driver log:** in the instance `sapphire-local extract` names (`driver: x<id>`). With Global Tetris Routing off that is the submitted instance itself, not a `_launcher_child`.
+
+## Cluster placement
+
+The Chronos driver host is in FTW (`create-chronos-job.py` sets that affinity). Executors go to the cluster Global Tetris Routing or the namespace picks. To pin it, pass `-- -e spark.fb.only.wrapper.cluster=dw-<dc>-spark -e wrapper.gtr.force.enabled=false` (the driver log then says `Overriding spark_cluster to dw-<dc>-spark`). Check executor hosts in Scuba `spark_task_metrics`.
 
 ## Debugging Java-vs-Velox row-count mismatches (methodology)
 
@@ -218,62 +197,48 @@ This skill's main use is reproducing/root-causing verifier mismatches. The bisec
 5. **Isolate `NOT IN`** — compare `NOT IN` vs `NOT EXISTS` and check probe/set NULL counts; equal ⇒ not a NULL-aware-anti-join issue.
 6. **Pin the data** — `c0_scan` (raw partition `count(*)`) stable across runs/engines confirms it's an engine bug, not source drift. Watch for `inc_archive`-style tables that may drift.
 
-## Query file gotchas
-
-- **No trailing semicolon.** Sapphire wraps your query in `EXPLAIN (TYPE DISTRIBUTED, FORMAT JSON) <sql>` as a single statement; a `;` mid-statement breaks the parser. The script will reject a `.sql` ending in `;`.
-- Read-only `SELECT` is safest. `CTAS` works but writes to a Hive table — make sure the target name is unique (e.g. include your username) and `WITH (oncall='big_compute', retention_days=1)`.
-
-## Environment gotchas
-
-- **Env passthrough & the WS AI-agent gate.** The script runs with your **full environment by default** — this is deliberate. The Sapphire driver finds your x509 cert via `THRIFT_TLS_CL_CERT_PATH` (e.g. `/var/facebook/credentials/$USER/x509/$USER.pem`); if that env var is missing it falls back to `/var/facebook/x509_identities/client.pem` (absent on devservers) and dies with `FileNotFoundException → Unable to create injector`. **Do NOT wrap this in `env -i`** — it strips `THRIFT_TLS_CL_CERT_PATH` and breaks cert resolution (learned the hard way).
-  - The warmstorage anti-AI gate (`IdentityUtil::getAgentIdentityFromEnv`, MDFS AI Agent Protections RFC) _can_ reject temp-dir creation with `WSE_INVALID_ARGUMENT: AI agents are not allowed to set expiration times on directories` when `CLAUDE_*`/`ANTHROPIC_*`/`FB_AGENT_*` are present. **But if your x509 cert is already an authorized agent cert** (e.g. `$USER.pem → .../agent_x509/claude_code_$USER.pem`), the gate is satisfied and **no stripping is needed** — full env just works.
-  - Only if you actually hit `WSE_INVALID_ARGUMENT`, pass `--env-strip`. That does a **surgical `unset` of the agent-prefixed vars** while preserving `THRIFT_TLS_*` / x509 / kerberos / build env. Never `env -i`.
-- **Data project ACL.** Reads run as `USER:$USER`. You need read access to the target Hive tables. If you don't, you'll see `AccessDeniedException` in the driver log.
-- **Cluster placement.** Executors go to the regional `dw-<region>-spark` cluster derived from tetris. To pin a region, pass `-- -e spark.fb.only.tetris.dataCenter=<dc>` (e.g. `nha0`).
-
 ## Common issues
 
-### `unable to fetch tempfs tier` / `Failed while calling global tetris`
+| Symptom | Cause and fix |
+| --- | --- |
+| `AI agents are not allowed to set expiration times on directories` | The driver ran in an agent session (`--devvm-driver` or a bare `sapphire-submit.sh` without `-x`). Use the Chronos default. Do not strip agent environment variables. |
+| `GTR_TABLE_NOT_FOUND ... databaseName='<job ns>'` | An input named `ns.table` in another namespace. Use its link name `"table:ns"`. |
+| `Cross namespace queries are not allowed in this cluster` | Read other namespaces by link name; write only into `-n`. |
+| `AccessDenied` / `PERMISSION_DENIED` for a table | The data project lacks the grant. `sapphire-local access` shows which tables; report the gap or ask the person about another data project. |
+| `Error resolving flagfile //mode/opt` | `sapphire-submit.sh -x` was run outside `fbcode/`. `sapphire-local` runs it from there. |
+| Query text uploaded under the wrong `<name>_tests` folder | `whoami` is not your unixname (containers). Set `SAPPHIRE_MANIFOLD_USER=<unixname>`. |
+| `unable to fetch tempfs tier` | `-l` (local mode). Not supported; `sapphire-local` refuses it. |
+| `mismatched input ';'` | Trailing semicolon in the SQL. |
+| `INVALID_FBPKG: presto.spark:X not found` | Wrong `-j`; `fbpkg versions presto.spark \| head` shows recent ones. |
+| `invalid fbpkg failures exceeded threshold of 50` on executors | The `-c` package expired or does not exist. |
+| `Unsupported FSST compression type: 130` in `MaterializedOutput` | An engine failure in the package (seen 2026-12-31 on `stable_cpp_fb34`, a string `GROUP BY` shuffle), not a launch problem. Retry with another `-j`, and check the open Sapphire Velox SEVs. |
+| `MessageTooLargeException: Frame size ... exceeded max size 16MB` | Post-completion stats logging; harmless. |
 
-You passed `-l`. Drop it. The script forbids `-l` in the extra-args passthrough for this reason.
+## Verified 2026-12-31
 
-### `WSE_INVALID_ARGUMENT: AI agents are not allowed to set expiration times on directories`
+All from an agent session in a Metamate container, as `test_sapphire_velox`:
 
-AI-agent env vars are tripping the WS gate AND your x509 cert isn't an authorized agent cert. Re-run with `--env-strip` (surgical unset of `CLAUDE_*`/`ANTHROPIC_*`/`FB_AGENT_*`). Do NOT use `env -i` — see next item.
+| Run | Shape | Result |
+| --- | --- | --- |
+| [x43910106513188719](https://www.internalfb.com/intern/chronos/lucky/?query=43910106513188719) | Velox, `stable_cpp_fb34`, constant `SELECT` | `[1, 3]` |
+| [x34902907452645240](https://www.internalfb.com/intern/chronos/lucky/?query=34902907452645240) | Velox, `stable_cpp_fb34`, `-n di` read of `di.presto_query_statistics`, `hash_partition_count=64` | `[100000]` |
+| [x70931704232030956](https://www.internalfb.com/intern/chronos/lucky/?query=70931704232030956) | Java, `stable_fb34`, cluster pinned to `dw-ftw-spark` (routing off: no child instance) | `[100000]` |
+| [x68679904420841155](https://www.internalfb.com/intern/chronos/lucky/?query=68679904420841155) | Velox, `-j 1508 -c 9a2d8b6…` (DEV_TEST), CTAS into `ad_metrics` | 1000 rows, read back by the agent with `presto` |
+| [x19140308825998812](https://www.internalfb.com/intern/chronos/lucky/?query=19140308825998812) | Velox, `-j 1508`, `-n ad_metrics`, link-name read `"presto_query_statistics:di"`, `owners_only` CTAS | 1 row, read back by the agent (Matt is a member of the data project) |
+| [x55169105544686776](https://www.internalfb.com/intern/chronos/lucky/?query=55169105544686776) | `-n ad_metrics` read of `di.presto_query_statistics` | `GTR_TABLE_NOT_FOUND` |
+| [x48413706134462761](https://www.internalfb.com/intern/chronos/lucky/?query=48413706134462761) | same, routing off | `Cross namespace queries are not allowed` |
+| [x39406506886974986](https://www.internalfb.com/intern/chronos/lucky/?query=39406506886974986) | `-n di` CTAS into `ad_metrics` | `Cross namespace queries are not allowed` (write) |
+| [x39406506886980754](https://www.internalfb.com/intern/chronos/lucky/?query=39406506886980754) | `sapphire-local velox` itself (container, `SAPPHIRE_MANIFOLD_USER`), `stable_cpp_fb34`, `GROUP BY` over a string column | submitted and ran; failed in the engine: `Unsupported FSST compression type: 130` in `MaterializedOutput` |
 
-### `FileNotFoundException: /var/facebook/x509_identities/client.pem` / `Unable to create injector`
-
-The driver can't find your x509 cert. Almost always caused by running under `env -i` (or otherwise missing `THRIFT_TLS_CL_CERT_PATH`), which strips the cert-path env var so it falls back to the nonexistent system cert. Run with your normal full environment (the default). If you used `--env-strip`, note it only `unset`s agent vars and keeps `THRIFT_TLS_*` — so this shouldn't happen; if it does, check `echo $THRIFT_TLS_CL_CERT_PATH` points at an existing file.
-
-### `mismatched input ';'`
-
-Trailing semicolon in your SQL. Drop it.
-
-### `NoSuchMethodError: scala.collection.mutable.WrappedArray scala.Predef$.wrapRefArray`
-
-Scala 2.12/2.13 mismatch — the `presto.spark` fbpkg you pinned was built against 2.12 but Spark 3.4 expects 2.13. The script defaults to `-j stable_fb34` (correct). If overriding `-j`, use a `*_fb34` or `*-spark3` tag.
-
-### `INVALID_FBPKG: FBPKG presto.spark:X not found`
-
-Override `-j` to a real tag. `fbpkg ls presto.spark | head -20` shows recent.
-
-### Run finished EXIT=0 but no `Rows:` block in log
-
-Your query may not return a result set (e.g. CTAS to a table). Read the target table directly via `presto`/`daiquery`, or use the **Presto-on-Spark query id** (zero-counter) the script prints to look up the execution in `presto_on_spark_runtime` Scuba.
-
-### `MessageTooLargeException: Frame size NNN MB exceeded max size 16MB` near end of log
-
-This is the prism event listener trying to log post-completion query stats over thrift; it fires **after** the result is already printed. Harmless — does not affect correctness or the result value.
+An `owners_only` table written by the data project was readable by Matt because he is in `test_sapphire_velox`; for another data project, check who can read its output before relying on it.
 
 ## Diff test plan boilerplate
 
-For a Sapphire change validated via this skill, paste:
-
 ```
-Verified locally via `sapphire-local <velox|java|ab>` (driver on devvm, executors on dw-<region>-spark).
+Ran on Sapphire via `sapphire-local <velox|java|ab>` (Chronos x<id>, run as <data project>, packages <-j/-c>).
 SQL: <link or inline>
 Presto-on-Spark query ids:
 - Java:  YYYYMMDD_HHMMSS_00000_xxxxx → Rows: N [value]
 - Velox: YYYYMMDD_HHMMSS_00000_xxxxx → Rows: N [value]
-Result: <match / diff>. Driver log: <attach or link>
+Result: <match / diff>.
 ```
