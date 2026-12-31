@@ -19,8 +19,8 @@ Verified 2026-12-31 from an agent session (Velox and Java, production and custom
 
 ```bash
 S=<this skill's directory>/sapphire-local
-$S access -a test_sapphire_velox di.presto_query_statistics +ad_metrics.tmp_me_out   # can the data project read/write them?
-$S velox -n ad_metrics -f /abs/q.sql          # prints x<instance id>; returns at once
+$S access -a sapphire_velox ad_metrics.my_test_input          # every input; must exit 0
+$S velox -a sapphire_velox -n ad_metrics -f /abs/q.sql        # prints x<instance id>; returns at once
 $S extract x<instance id>                      # after it finishes: Rows block, query id, errors
 ```
 
@@ -61,9 +61,19 @@ cd <fbsource>/fbcode && bash fb_sapphire_cpp/scripts/sapphire-submit.sh --spark3
 
 The Chronos job runs as `-a <data project>` (default `test_sapphire_velox`, secure group `chronos_secgrp_<dp>`, billing oncall `presto_batch`). **That data project, not you, reads the inputs and writes any output**, and its grants differ from yours. For example, on 2026-12-31 `test_sapphire_velox` could read `di.presto_query_statistics`, `instagram.dim_ig_users` and `ad_metrics.test_mkarrmann_*` but not `di.data_warehouse_query_log`, which Matt can.
 
-- Check every input (and `+` every output you write into) with `sapphire-local access -a <dp> ...` before submitting. It runs `meta dwpermission.hive check --identity-type=DATA_PROJECT`.
+- **Run `sapphire-local access -a <dp> <every input> [+<existing output>]` first, and submit only if it exits 0.** It checks two separate things, and both must pass:
+  - **ACL:** table permissions (`meta dwpermission.hive check`).
+  - **PRIVACY:** the Policy Zones data universe (XSU). `dwpermission` and `accessmate check-access` both say yes to tables this check refuses, so never rely on them alone.
+- **`test_sapphire_velox` is `XSU_NONE`: it may only read tables labelled `NONE` (no user data).** Anything else fails with `Policy Zones failure: this access violates the XSU policy`.
+- **For Matt's own test tables, use `-a sapphire_velox`.** Tables a person makes under their own login have no label (`UNKNOWN`), and a table gets its label from the data project that created it, so `test_sapphire_velox` is refused on them whatever they contain. `sapphire_velox` is `XSU_ALL`, which may read any universe. Matt approved it for his test runs on 2026-12-31. Limits:
+  - Use it to read his test inputs and write new, uniquely named scratch tables. For anything else (replaying a production pipeline on production inputs, writing an existing table), ask him first.
+  - It is not a super-user: table permissions still apply, and `access` can still say `DENIED`.
+  - Tables it creates are labelled `XSU_ALL`, so `test_sapphire_velox` can't read them. Keep a chain of steps on one data project.
+- **`access` covers tables only.** A query that loads files (e.g. an `FB_ASSIGN_TOP_K_CLUSTERS` codec on Manifold) also needs the data project on the bucket's `read` list: look for `DATA_PROJECT:<dp>` in `meta hipster.acl access --type=MANIFOLD --name=<namespace>/<bucket> --output=json` (namespace from `meta manifold.bucket describe`). If it is missing, the person asks a bucket maintainer for it; don't copy the file elsewhere. Try a 10-row query before the real one.
+- **On a privacy denial, stop and tell the person.** Name the input table and the two universes. Don't retry, don't try further data projects, and don't change a label on your own.
+- `meta pz-offline.flow inspect --fb-trace-id <id from the error>` can show the *output* table with `ubac_check_result` 22. That means "table doesn't exist yet" and is allowed. For the table that was refused, look at `active_xsu_violations` in `meta pz-offline.asset inspect-xsu --asset-xid asset://hive.table/<ns>/<input>`.
 - To use another data project you are a member of, pass `-a <dp>` (and `--security-group` if its secure group is not `chronos_secgrp_<dp>`). Check membership with `meta amp.acl check-access --type=DATA_PROJECT --name=<dp> --action=users`.
-- **Never pick `hive` or `presto` on your own.** They are warehouse super-user identities that can read tables the person cannot; ask the person before using one for a run, and say why.
+- **Never pick `hive` or `presto` on your own.** They are warehouse super-users: they read tables the person cannot, and the privacy check skips them entirely; ask the person before using one for a run, and say why.
 - A table the data project cannot read is a gap to report, not a reason to switch identities silently.
 
 ## Namespaces: reads and writes
@@ -204,6 +214,8 @@ This skill's main use is reproducing/root-causing verifier mismatches. The bisec
 | `AI agents are not allowed to set expiration times on directories` | The driver ran in an agent session (`--devvm-driver` or a bare `sapphire-submit.sh` without `-x`). Use the Chronos default. Do not strip agent environment variables. |
 | `GTR_TABLE_NOT_FOUND ... databaseName='<job ns>'` | An input named `ns.table` in another namespace. Use its link name `"table:ns"`. |
 | `Cross namespace queries are not allowed in this cluster` | Read other namespaces by link name; write only into `-n`. |
+| `Policy Zones failure: this access violates the XSU policy` (`DIPS_Error_Code: XSU`) | The data project's universe doesn't allow an input. See [Who runs the query](#who-runs-the-query-the-data-project); stop and tell the person. |
+| `[403] Unauthorized -- Denied permission for read requests ... Bucket=[...]` | The data project can't read a Manifold file the query loads. `access` doesn't check this; see [Who runs the query](#who-runs-the-query-the-data-project). |
 | `AccessDenied` / `PERMISSION_DENIED` for a table | The data project lacks the grant. `sapphire-local access` shows which tables; report the gap or ask the person about another data project. |
 | `Error resolving flagfile //mode/opt` | `sapphire-submit.sh -x` was run outside `fbcode/`. `sapphire-local` runs it from there. |
 | Query text uploaded under the wrong `<name>_tests` folder | `whoami` is not your unixname (containers). Set `SAPPHIRE_MANIFOLD_USER=<unixname>`. |
@@ -216,7 +228,7 @@ This skill's main use is reproducing/root-causing verifier mismatches. The bisec
 
 ## Verified 2026-12-31
 
-All from an agent session in a Metamate container, as `test_sapphire_velox`:
+All from an agent session in a Metamate container, as `test_sapphire_velox`. **Every input here was labelled `XSU_NONE` or was a constant, so these runs say nothing about tables with user data or no label:**
 
 | Run | Shape | Result |
 | --- | --- | --- |
@@ -229,6 +241,15 @@ All from an agent session in a Metamate container, as `test_sapphire_velox`:
 | [x48413706134462761](https://www.internalfb.com/intern/chronos/lucky/?query=48413706134462761) | same, routing off | `Cross namespace queries are not allowed` |
 | [x39406506886974986](https://www.internalfb.com/intern/chronos/lucky/?query=39406506886974986) | `-n di` CTAS into `ad_metrics` | `Cross namespace queries are not allowed` (write) |
 | [x39406506886980754](https://www.internalfb.com/intern/chronos/lucky/?query=39406506886980754) | `sapphire-local velox` itself (container, `SAPPHIRE_MANIFOLD_USER`), `stable_cpp_fb34`, `GROUP BY` over a string column | submitted and ran; failed in the engine: `Unsupported FSST compression type: 130` in `MaterializedOutput` |
+
+As `sapphire_velox`, on Matt's unlabelled test tables that `test_sapphire_velox` had been refused:
+
+| Run | Shape | Result |
+| --- | --- | --- |
+| [x43910106513261604](https://www.internalfb.com/intern/chronos/lucky/?query=43910106513261604) | read `ad_metrics.test_mkarrmann_qrt_ab_hour_planner_w` | 10 rows |
+| [x59672705169213418](https://www.internalfb.com/intern/chronos/lucky/?query=59672705169213418) | read `feed.tmp_mkarrmann_x24_full_q1b_v1_copy` | 10 rows |
+| [x64176304796447064](https://www.internalfb.com/intern/chronos/lucky/?query=64176304796447064) | read `ad_metrics.test_mkarrmann_qrt_ab_hour_events490`, write a scratch table | 1,000 rows, read back by the agent |
+| [x43910106513269733](https://www.internalfb.com/intern/chronos/lucky/?query=43910106513269733) | the x24 table plus an `FB_ASSIGN_TOP_K_CLUSTERS` codec in Manifold bucket `presto_query_info_test` | table read passed; codec refused: `[403] Unauthorized -- Denied permission for read requests` (the bucket's ACL lacked `DATA_PROJECT:sapphire_velox`) |
 
 An `owners_only` table written by the data project was readable by Matt because he is in `test_sapphire_velox`; for another data project, check who can read its output before relying on it.
 

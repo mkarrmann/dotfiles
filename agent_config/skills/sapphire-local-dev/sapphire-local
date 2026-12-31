@@ -20,7 +20,8 @@ SUBCOMMANDS:
   java  -n <ns> -f <sql>          Submit the query on Sapphire Java.
   ab    -n <ns> -f <sql>          Submit it on both (Java, then Velox).
   access -a <dp> <ns.table>...    Check that data project <dp> can SELECT each table (and INSERT
-                                  into tables given as +ns.table) before you submit.
+                                  into existing tables given as +ns.table) before you submit:
+                                  table permissions AND the Policy Zones (XSU) data universe.
   extract <instance-id|log>       Print the "Rows: N" block, query id and state of a Chronos run
                                   (instance id, with or without the leading x) or of a driver log.
   help                            Show this message.
@@ -35,8 +36,10 @@ OPTIONS (velox/java/ab):
                                   NATIVE_EXECUTION_SPARK3_DEV_TEST. Without it velox runs
                                   NATIVE_EXECUTION_SPARK3_PROD with the worker inside -j.
   -g, --tag <tag>                 Client tag (default: SAPPHIRE_VELOX_SPARK3 for velox).
-  -a, --data-project <dp>         Chronos run-as data project (default: test_sapphire_velox).
-                                  It, not you, reads and writes the tables: run `access` first.
+  -a, --data-project <dp>         Chronos run-as data project (default: test_sapphire_velox, which
+                                  can read only tables without user data; sapphire_velox for test
+                                  tables you made yourself). It, not you, reads and writes the
+                                  tables: run `access` first.
       --security-group <sg>       Launcher secure group (default: chronos_secgrp_<dp>).
       --oncall <oncall>           Billing oncall (default: presto_batch).
       --log-dir <dir>             Where to write the submit log (default: /tmp).
@@ -49,8 +52,8 @@ ENVIRONMENT:
                                   when `whoami` is not your unixname (e.g. in a container).
 
 EXAMPLES:
-  sapphire-local access -a test_sapphire_velox feed.my_input +feed.tmp_me_out
-  sapphire-local velox -n feed -f /abs/q.sql
+  sapphire-local access -a sapphire_velox feed.my_input
+  sapphire-local velox -n feed -f /abs/q.sql -a sapphire_velox
   sapphire-local velox -n feed -f /abs/q.sql -j 1508            # pin production's Velox release
   sapphire-local velox -n feed -f /abs/q.sql -j <java> -c <cpp> # your own builds
   sapphire-local java  -n feed -f /abs/q.sql -- -s hash_partition_count=64
@@ -128,23 +131,48 @@ extract_chronos() {
   echo "===== Presto-on-Spark query id ====="
   grep -aoE 'Query id: [0-9]{8}_[0-9]{6}_00000_[a-z0-9]+' "$dir/stdout.log" | sort -u
   echo "===== Failure signals (driver stderr) ====="
-  grep -aoE '(PrestoException|AUTH_FAILED|AccessDenied|PERMISSION_DENIED|WSE_SECURITY|Unknown session property|Query failed|Error Message: |Operator::[A-Za-z]+ failed)[^\\]{0,300}' "$dir/stderr.log" | sort -u | head -5 || true
+  grep -aoE '(PrestoException|AUTH_FAILED|AccessDenied|PERMISSION_DENIED|WSE_SECURITY|Policy Zones failure|DIPS_Error_Code|Unknown session property|Query failed|Error Message: |Operator::[A-Za-z]+ failed)[^\\]{0,300}' "$dir/stderr.log" | sort -u | head -5 || true
 }
 
 #---- access check -----------------------------------------------------------
+# Data universe (XSU, a Policy Zones label) of an asset: NONE, ALL, DELIVERY, ..., UNKNOWN when unlabelled.
+universe() {
+  meta pz-offline.asset inspect-xsu --asset-xid="$1" --output=json 2>/dev/null | grep -a '^{' \
+    | jq -r '.xsu_info.universes[0] // "UNKNOWN" | sub("^XSUIdentifier\\."; "")' 2>/dev/null
+}
+
+# Follows checkXSUHive in fbcode/privacy/data_access_policies/gda_enforcement/XSUCheckUtils.cpp. It leaves
+# out that code's per-flow and no-user-data-column exemptions, so DENIED can be too strict.
+universe_verdict() {
+  local dp_u="$1" priv="$2" ns="$3" tb_u="$4"
+  [[ -n "$dp_u" && -n "$tb_u" ]] || { echo ERROR; return; }
+  if [[ "$dp_u" == "$tb_u" && "$tb_u" != UNKNOWN ]]; then echo PASS
+  elif [[ "$priv" == SELECT && ( "$dp_u" == ALL || "$tb_u" == NONE ) ]]; then echo PASS
+  elif [[ "$priv" == INSERT && ( "$dp_u" == NONE || "$tb_u" == ALL ) ]]; then echo PASS
+  elif [[ "$priv" == SELECT && "$dp_u" == DELIVERY && "$ns" =~ ^(ad_metrics|ad_delivery|advanced_analytics|adsatlas|ad_reporting|ad_delivery_adlogger|mgenai)$ ]]; then echo PASS
+  else echo DENIED
+  fi
+}
+
 check_access() {
   local dp="$1"; shift
-  local rc=0 spec priv ns tb result
+  local rc=0 spec priv ns tb acl dp_u tb_u verdict
+  dp_u="$(universe "asset://identity/data_project/$dp")"
+  echo "data project $dp: universe ${dp_u:-ERROR}"
+  printf '%-7s %-58s %-8s %-9s %s\n' PRIV TABLE ACL UNIVERSE PRIVACY
   for spec in "$@"; do
     priv=SELECT
     if [[ "$spec" == +* ]]; then priv=INSERT; spec="${spec#+}"; fi
     ns="${spec%%.*}"; tb="${spec#*.}"
     [[ "$ns" != "$spec" ]] || die "expected namespace.table, got $spec"
-    result="$(meta dwpermission.hive check --namespace="$ns" --table="$tb" --identity="$dp" \
-      --identity-type=DATA_PROJECT --privilege="$priv" --output=json 2>&1 | jq -r '.result // empty' 2>/dev/null)"
-    printf '%-8s %-60s %s\n' "$priv" "$ns.$tb" "${result:-ERROR (does the table exist?)}"
-    [[ "$result" == SUCCESS ]] || rc=1
+    acl="$(meta dwpermission.hive check --namespace="$ns" --table="$tb" --identity="$dp" \
+      --identity-type=DATA_PROJECT --privilege="$priv" --output=json 2>/dev/null | jq -r '.result // empty' 2>/dev/null)"
+    tb_u="$(universe "asset://hive.table/$ns/$tb")"
+    verdict="$(universe_verdict "$dp_u" "$priv" "$ns" "$tb_u")"
+    printf '%-7s %-58s %-8s %-9s %s\n' "$priv" "$ns.$tb" "${acl:-ERROR}" "${tb_u:-ERROR}" "$verdict"
+    [[ "$acl" == SUCCESS && "$verdict" == PASS ]] || rc=1
   done
+  [[ "$rc" -eq 0 ]] || echo "Do not submit yet. ACL = table permissions; PRIVACY = Policy Zones (XSU). See SKILL.md, 'Who runs the query'."
   return "$rc"
 }
 
