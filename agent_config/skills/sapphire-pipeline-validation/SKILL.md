@@ -1,34 +1,26 @@
 ---
 name: sapphire-pipeline-validation
 description: >-
-  Use when validating a change to a Sapphire (Presto-on-Spark / Sapphire Velox) Dataswarm pipeline against its production run — e.g. lowering hash_partition_count, changing join/optimizer session properties, or mitigating Warm Storage broadcast-file (file_broadcast_*) fan-out. Covers choosing ./tester vs a read-only replay vs asking the owners, what an agent session can and cannot run, tester safety gotchas, where Sapphire metrics actually live, attributing Warm Storage broadcast directories to queries, and how to compare and report results honestly. Trigger keywords: sapphire tester, validate pipeline change, hash_partition_count, broadcast files, FILE_SVC_OPEN_FILE, warm_storage_file_service_activity, replay prod query, shared_acl ERR_DS_ACL_CONFLICT.
+  Use when validating a change to a Sapphire (Presto-on-Spark / Sapphire Velox) Dataswarm pipeline against its production run — e.g. lowering hash_partition_count, changing join/optimizer session properties, or mitigating Warm Storage broadcast-file (file_broadcast_*) fan-out. Covers choosing ./tester vs a read-only replay vs asking the owners, how an agent submits replays through Chronos, tester safety gotchas, where Sapphire metrics actually live, attributing Warm Storage broadcast directories to queries, and how to compare and report results honestly. Trigger keywords: sapphire tester, validate pipeline change, hash_partition_count, broadcast files, FILE_SVC_OPEN_FILE, warm_storage_file_service_activity, replay prod query, shared_acl ERR_DS_ACL_CONFLICT.
 ---
 
 # Validating Sapphire Pipeline Changes
 
-Sibling skills: `sapphire-local-dev` (running a query with the driver on the devvm), `testing-dataswarm-pipelines` (general `./tester` syntax), `waiting-without-polling` (waiting on Chronos jobs).
+Sibling skills: `sapphire-local-dev` (submitting a Sapphire query as a Chronos job and reading its result), `testing-dataswarm-pipelines` (general `./tester` syntax), `waiting-without-polling` (waiting on Chronos jobs).
 
 ## 1. Pick the validation path
 
 | Path | Runs as | Use when | Blocked by |
 |---|---|---|---|
 | `./tester` on Chronos | a service identity (`--chronos-owner`) | The output table has no `shared_acl`, and a prefixed test table is acceptable | `shared_acl` on the output dataset (see below) |
-| Read-only replay (`sapphire-local`) | the human running it | The tester is blocked, or you want an exact same-SQL A/B with no table write | **Agent identities** — see below |
+| Read-only replay (`sapphire-local`, a Chronos job) | the data project you pass with `-a` (default `test_sapphire_velox`) | The tester is blocked, or you want an exact same-SQL A/B with no table write | Tables that data project cannot read |
 | Ask the owning team | them | Neither works, or the data is DSS4 and you can't compare it | — |
 
-**Agents cannot run replays.** Warm Storage denies the Sapphire driver's private temp directory to AI-agent identities, even with an `agent_x509/claude_code_$USER.pem` cert:
+**Agents submit replays themselves, through Chronos.** `sapphire-local` (in the `sapphire-local-dev` skill) runs `sapphire-submit.sh -x -a <data project>`, so the driver runs in a Chronos job as that data project. Never run the driver in the agent session itself: Warm Storage refuses the expirations it sets on its temp directories (`AI agents are not allowed to set expiration times on directories`, `WSE_SECURITY_AUTHORIZATION_CHECK_DENY`), and hiding the agent identity to get past that is not allowed.
 
-```
-failed to create temp directory ... AUTH_FAILED ... msg=AI agents are not allowed to set expiration times on directories ... WSE_SECURITY_AUTHORIZATION_CHECK_DENY
-```
-
-This is a deliberate control. Do not strip agent env vars or otherwise work around it. Prepare the script, dry-run it (`DRY=1`), and hand the user a command to run from a normal terminal (not `!` inside the agent session, which carries the agent identity), using absolute paths:
-
-```
-tmux new-session -d -s <name> '/abs/path/run_replay.sh; echo "EXIT=$?"; exec bash'
-```
-
-The driver log stays readable to the agent: `sapphire-local extract <log>` prints the `Rows:` result block and the execution query id (the one with the `_00000_` counter).
+- The data project, not the person, reads the inputs. Run `sapphire-local access -a <dp> <ns.table>...` on every input first. Do not switch to a super-user data project (`hive`, `presto`) without the person's OK.
+- Read inputs from other namespaces by link name (`"table:ns"`); write only into the job's namespace (`-n`).
+- Wait on the job with a Signals watch on `chronos.job describe --instance-id=<id> --columns=state`, then `sapphire-local extract x<id>` prints the `Rows:` block and the execution query id (the one with the `_00000_` counter).
 
 **Tester outputs with `shared_acl` fail.** If `fbcode/dataswarm-pipelines/upm_data/datasets/hive/<namespace>/<table>.py` declares `shared_acl=...`, the tester creates the prefixed table under the namespace ACL and then fails re-binding it (`ERR_DS_ACL_CONFLICT ... already have existing DATA_NAMESPACE ACL`). A different data-project ACL or a SELECT super-user grant does not fix it. Check before launching.
 
@@ -42,15 +34,15 @@ The driver log stays readable to the agent: `sapphire-local extract <log>` print
 - **Dynamic children** (`DynamicPipelineOperatorV2`) can't be selected individually with `--tasks`; the parent fans out over everything it enumerates.
 - **Test-only edits** (e.g. a smaller `TABLESAMPLE` for the test branch): the tester ships the working copy as a patch at submit time, so revert the edit right after `Tester Job Submitted` prints, and confirm with `sl diff`.
 - **Queueing:** tester launchers often sit 1–5h in `presto_batch_testing` BCP queues or behind a DPO's `MAX_CONCURRENCY`. Budget for it; it is not a failure.
-- Wait with a quiet loop on `meta chronos.job describe --instance-id <id> --output json | head -1` (state leaves `ready`/`running`), not repeated model checks.
+- Wait for the tester's Chronos job with a Signals watch on `meta chronos.job describe --instance-id <id>` (`--columns=state`; see the `waiting-without-polling` skill), not a sleep loop or repeated model checks.
 
 ## 3. Read-only replay recipe
 
 1. Get the production query's exact SQL and settings: the Dataswarm child Chronos log has the rendered SQL (verify against `presto_queries.queryFileHexHash`), `presto_queries.session_properties_json`, and `presto_spark_execution_info_json` (effective `hashPartitionCount`, `maxExecutorCount`).
-2. Pin the same packages production ran: `-j <presto.spark version>` and the paired `-c <presto.presto_on_spark_cpp hash>`. Check both still exist with `fbpkg info`.
+2. Pin the same packages production ran: `-j <presto.spark version>` (Velox with the worker bundled in it, as production runs), or `-j` plus a paired `-c <presto.presto_on_spark_cpp hash>` for a separate worker. Check both still exist with `fbpkg info`.
 3. Pin the same inputs: replace latest-ds lookups with the partitions production actually read. Partitions that landed after production started must be excluded.
 4. Wrap the SELECT (drop the INSERT) as `SELECT count(*), checksum(col1), ... FROM (<select>) t`. Use `checksum(array_sort(x))` for set-like arrays (`SET_AGG` order is not deterministic).
-5. Change only the setting under test; keep a control arm available (`HPC=<prod value> run_replay.sh`) for a same-cluster comparison.
+5. Change only the setting under test; keep a control arm available (the same `sapphire-local` command with the production value) for a same-cluster comparison.
 6. Compute the same aggregates over the production output partition (normal Presto, read-only) before the replay finishes.
 
 ## 4. Where the numbers live
@@ -77,4 +69,4 @@ Fan-out shapes seen in practice (check the plan, don't assume "just lower HPC"):
 
 - Input drift is common: latest-ds lookups resolve later in a test, short-retention inputs expire, `TABLESAMPLE` differs per run, `ROW_NUMBER` ties break differently. When the test can't match production, recompute the pipeline's own SQL on the test's inputs and compare to the test table instead.
 - Report per change **what actually executed and at what volume** (full query vs sampled vs one task of N vs dev shards), and separate correctness from performance. Never call something validated when only lint, `./linter`, EXPLAIN, or a dry run ran.
-- Classic-Presto EXPLAIN (what an agent can run) does not show Sapphire's history-based broadcast choices; confirm plan effects from the run's stage task counts and broadcast file counts.
+- Classic-Presto EXPLAIN does not show Sapphire's history-based broadcast choices; confirm plan effects from the run's stage task counts and broadcast file counts.
