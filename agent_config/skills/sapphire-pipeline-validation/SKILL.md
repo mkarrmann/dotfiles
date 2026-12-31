@@ -13,12 +13,12 @@ Sibling skills: `sapphire-local-dev` (submitting a Sapphire query as a Chronos j
 | Path | Runs as | Use when | Blocked by |
 |---|---|---|---|
 | `./tester` on Chronos | a service identity (`--chronos-owner`) | The output table has no `shared_acl`, and a prefixed test table is acceptable | `shared_acl` on the output dataset (see below) |
-| Read-only replay (`sapphire-local`, a Chronos job) | the data project you pass with `-a` (default `test_sapphire_velox`) | The tester is blocked, or you want an exact same-SQL A/B with no table write | Tables that data project cannot read |
+| Read-only replay (`sapphire-local`, a Chronos job) | the data project you pass with `-a` (default `test_sapphire_velox`) | The tester is blocked, or you want an exact same-SQL A/B with no table write | Tables that data project cannot read, by permission or privacy universe (most production pipelines with user data) |
 | Ask the owning team | them | Neither works, or the data is DSS4 and you can't compare it | — |
 
 **Agents submit replays themselves, through Chronos.** `sapphire-local` (in the `sapphire-local-dev` skill) runs `sapphire-submit.sh -x -a <data project>`, so the driver runs in a Chronos job as that data project. Never run the driver in the agent session itself: Warm Storage refuses the expirations it sets on its temp directories (`AI agents are not allowed to set expiration times on directories`, `WSE_SECURITY_AUTHORIZATION_CHECK_DENY`), and hiding the agent identity to get past that is not allowed.
 
-- The data project, not the person, reads the inputs. Run `sapphire-local access -a <dp> <ns.table>...` on every input first. Do not switch to a super-user data project (`hive`, `presto`) without the person's OK.
+- The data project, not the person, reads the inputs. Run `sapphire-local access -a <dp> <ns.table>...` on every input first; it checks table permissions and the Policy Zones (XSU) universe. The default `test_sapphire_velox` is `XSU_NONE`, so it can't replay a pipeline that reads user data or unlabelled tables. Matt approved `-a sapphire_velox` for his own test tables; ask him before using it to replay on production inputs. On a privacy denial, stop and tell the person. Do not switch to a super-user data project (`hive`, `presto`) without the person's OK.
 - Read inputs from other namespaces by link name (`"table:ns"`); write only into the job's namespace (`-n`).
 - Wait on the job with a Signals watch on `chronos.job describe --instance-id=<id> --columns=state`, then `sapphire-local extract x<id>` prints the `Rows:` block and the execution query id (the one with the `_00000_` counter).
 
