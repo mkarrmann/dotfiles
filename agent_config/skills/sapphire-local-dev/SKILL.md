@@ -250,6 +250,7 @@ As `sapphire_velox`, on Matt's unlabelled test tables that `test_sapphire_velox`
 | [x59672705169213418](https://www.internalfb.com/intern/chronos/lucky/?query=59672705169213418) | read `feed.tmp_mkarrmann_x24_full_q1b_v1_copy` | 10 rows |
 | [x64176304796447064](https://www.internalfb.com/intern/chronos/lucky/?query=64176304796447064) | read `ad_metrics.test_mkarrmann_qrt_ab_hour_events490`, write a scratch table | 1,000 rows, read back by the agent |
 | [x43910106513269733](https://www.internalfb.com/intern/chronos/lucky/?query=43910106513269733) | the x24 table plus an `FB_ASSIGN_TOP_K_CLUSTERS` codec in Manifold bucket `presto_query_info_test` | table read passed; codec refused: `[403] Unauthorized -- Denied permission for read requests` (the bucket's ACL lacked `DATA_PROJECT:sapphire_velox`) |
+| [x48413706134537265](https://www.internalfb.com/intern/chronos/lucky/?query=48413706134537265) | the same query after Matt granted `sapphire_velox` read on that bucket (2026-12-31, the grant expires) | 10 rows, 96 distinct clusters each |
 
 An `owners_only` table written by the data project was readable by Matt because he is in `test_sapphire_velox`; for another data project, check who can read its output before relying on it.
 
