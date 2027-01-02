@@ -38,7 +38,7 @@ is the default.
    `~/.codex/AGENTS.md`, and `~/.pi/agent/AGENTS.md` (and Metacode's
    `opencode.json` `instructions`). Where they are installed, Muse
    (`~/.config/muse/AGENTS.md`) and Antigravity
-   (`~/.gemini/config/AGENTS.md`) get them too. Grok reads Claude Code's rules,
+   (`~/.gemini/AGENTS.md`) get them too. Grok reads Claude Code's rules,
    skills, MCPs and hooks itself, so nothing here configures it.
 2. **Generates** `~/.codex/config.toml` from
    `codex_config/config.template.toml` + `~/.codex/config.local.toml`.

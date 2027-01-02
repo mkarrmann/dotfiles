@@ -916,11 +916,18 @@ done
 # without one there is nothing to configure. Muse falls back to
 # ~/.claude/CLAUDE.md but ignores its @imports, so it misses these rules. Grok
 # needs no wiring: it reads Claude Code's rules, skills and MCPs itself.
-for optional_root in "${XDG_CONFIG_HOME:-$HOME/.config}/muse" "$HOME/.gemini/config"; do
+# Antigravity's file is ~/.gemini/AGENTS.md, not the one in config/ that it reads
+# too: T3 Code runs agy on a profile of its own and links only the former into it.
+for optional_root in "${XDG_CONFIG_HOME:-$HOME/.config}/muse" "$HOME/.gemini"; do
   if [[ -d "$optional_root" ]]; then
     link_one "$DOTFILES_DIR/agent_config/global-development-preferences.md" "$optional_root/AGENTS.md"
   fi
 done
+antigravity_retired_rule="$HOME/.gemini/config/AGENTS.md"
+if [[ -L "$antigravity_retired_rule" && "$(readlink "$antigravity_retired_rule")" == "$DOTFILES_DIR/"* ]]; then
+  rm "$antigravity_retired_rule"
+  echo "removed stale link $antigravity_retired_rule"
+fi
 
 # default.rules is machine-specific — managed by Codex itself
 
