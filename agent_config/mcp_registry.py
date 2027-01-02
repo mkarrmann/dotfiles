@@ -111,6 +111,19 @@ class McpServerSpec:
                     entry[key] = existing[key]
         return entry
 
+    def to_antigravity_dict(self, existing: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Serialize for Antigravity ``mcp_config.json``, preserving user overrides."""
+        entry: dict[str, Any] = {"command": self.command}
+        if self.args:
+            entry["args"] = list(self.args)
+        if self.env:
+            entry["env"] = self.env_dict
+        if isinstance(existing, Mapping):
+            for key in ("disabled", "enabledTools", "disabledTools", "timeoutSeconds", "tools"):
+                if key in existing:
+                    entry[key] = existing[key]
+        return entry
+
     def to_omnigent_yaml(self, *, tools: list[str] | None = None) -> dict[str, Any]:
         """Serialize as an inline ``tools.<name>`` entry for Omnigent ``config.yaml``."""
         entry: dict[str, Any] = {

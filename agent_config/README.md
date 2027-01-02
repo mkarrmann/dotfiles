@@ -51,7 +51,8 @@ is the default.
    from `plugins/custom-mcps/mcps/*.json` into each agent's native config
    (Claude `~/.claude.json.mcpServers`, Codex `[mcp_servers.X]`, Metacode
    `opencode.json.mcp`, Pi `~/.pi/agent/mcp.json`, Muse
-   `~/.config/muse/settings.json`). The same registry feeds
+   `~/.config/muse/settings.json`, Antigravity
+   `~/.gemini/config/mcp_config.json`). The same registry feeds
    `omnigent_config/materialize_agent_overlays.py`, which applies shared
    defaults (`watch`, `blast_radius` for `os_env` specs, and profile MCPs for
    headless harnesses like `harness: pi` that disable native CLI MCP tools)

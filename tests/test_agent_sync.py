@@ -1,4 +1,4 @@
-"""Tests for cross-agent MCP sync (Pi, Muse, Metacode, Claude, Codex) and
+"""Tests for cross-agent MCP sync (Pi, Muse, Antigravity, Metacode, Claude, Codex) and
 shared Omnigent agent bundle overlays.
 
 Run with: python3 -m unittest discover -s tests -p test_agent_sync.py
@@ -143,10 +143,39 @@ class SyncMcpsMultiAgentTest(unittest.TestCase):
         desktop_servers = json.loads(muse_settings.read_text())["mcpServers"]
         self.assertEqual(set(desktop_servers), {"meta_core", "watch"})
 
-    def test_muse_sync_skips_when_settings_absent(self):
-        result = self.run_sync("muse")
-        self.assertIn("skip muse", result.stdout)
-        self.assertFalse((self.home / ".config/muse/settings.json").exists())
+    def test_optional_agents_are_skipped_when_not_installed(self):
+        for agent, config_dir in (("muse", ".config/muse"), ("antigravity", ".gemini")):
+            with self.subTest(agent=agent):
+                self.assertIn(f"skip {agent}", self.run_sync(agent).stdout)
+                self.assertFalse((self.home / config_dir).exists())
+
+    def test_muse_sync_creates_settings_on_a_fresh_install(self):
+        muse_settings = self.home / ".config/muse/settings.json"
+        muse_settings.parent.mkdir(parents=True)
+        self.run_sync("muse")
+        data = json.loads(muse_settings.read_text())
+        self.assertEqual(data["schema_version"], 1)
+        self.assertIn("watch", data["mcpServers"])
+
+    def test_antigravity_sync_fills_empty_config_then_preserves_overrides(self):
+        config = self.home / ".gemini/config/mcp_config.json"
+        config.parent.mkdir(parents=True)
+        config.touch()
+        self.run_sync("antigravity")
+        data = json.loads(config.read_text())
+        watch = str(self.home / "dotfiles/bin/omnigent-watch-mcp")
+        self.assertEqual(data["mcpServers"]["watch"], {"command": watch})
+        self.assertIn("scuba", data["mcpServers"])
+
+        data["mcpServers"]["watch"] = {"command": "/old", "disabled": True}
+        data["mcpServers"]["personal"] = {"serverUrl": "https://example.com/mcp"}
+        config.write_text(json.dumps(data))
+        self.env["DOTFILES_PROFILE"] = "desktop"
+        self.run_sync("antigravity")
+        self.assertEqual(json.loads(config.read_text())["mcpServers"], {
+            "watch": {"command": watch, "disabled": True},
+            "personal": {"serverUrl": "https://example.com/mcp"},
+        })
 
     def test_metacode_work_includes_both_custom_and_vendored_skills_paths(self):
         opencode = self.home / ".config/opencode/opencode.json"

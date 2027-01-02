@@ -8,6 +8,9 @@ Targets:
   - Metacode: ~/.config/opencode/opencode.json    .mcp.<name>
   - Pi:       ~/.pi/agent/mcp.json                .mcpServers.<name>
   - Muse:     ~/.config/muse/settings.json        .mcpServers.<name>
+  - Antigravity: ~/.gemini/config/mcp_config.json .mcpServers.<name>
+
+Grok has no target: it reads Claude's ~/.claude.json itself.
 
 Claude's target is ~/.claude.json, NOT ~/.claude/settings.json. settings.json
 accepts an mcpServers key and silently ignores it -- see sync_claude.
@@ -19,7 +22,7 @@ overrides. --generate-config also renders the shared Codex template and
 migrates the retired dotfiles config symlink, preserving local settings.
 Desktop runs retain portable MCPs and retract work MCPs, preserving personal servers.
 
-Usage: sync-mcps [claude|codex|metacode|pi|muse|all]   (default: all)
+Usage: sync-mcps [claude|codex|metacode|pi|muse|antigravity|all]   (default: all)
        sync-mcps codex --generate-config
 """
 
@@ -184,6 +187,34 @@ def sync_codex(
     print(f"synced {len(rendered)} MCPs into {path}")
 
 
+def _sync_mcp_servers_file(
+    agent: str,
+    path: Path,
+    rendered: Callable[[Mapping[str, dict]], dict[str, dict]],
+    retired: Collection[str],
+    *,
+    new_file: Mapping[str, object] | None = None,
+) -> None:
+    """Merge managed servers into a JSON file's ``mcpServers``, keeping the rest.
+
+    *rendered* builds the managed entries from the existing ones. An absent or
+    empty file (Antigravity creates an empty one) starts from *new_file*.
+    """
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    data = json.loads(text) if text.strip() else dict(new_file or {})
+    servers = data.setdefault("mcpServers", {})
+    removed = any(name in servers for name in retired)
+    for name in retired:
+        servers.pop(name, None)
+    managed = rendered(servers)
+    if text.strip() and not removed and all(servers.get(name) == spec for name, spec in managed.items()):
+        print(f"{agent} already current ({len(managed)} MCPs in {path})")
+        return
+    servers.update(managed)
+    _write_json_atomic(path, data)
+    print(f"synced {len(managed)} MCPs into {path}")
+
+
 def sync_pi(
     mcps: Mapping[str, McpServerSpec],
     retired: Collection[str] = (),
@@ -194,25 +225,15 @@ def sync_pi(
     """Register managed MCP servers in Pi's ``mcp.json``, preserving user overrides."""
     del work, generate
     agent_dir = resolve_pi_agent_dir(HOME)
-    path = agent_dir / "mcp.json"
-    if not agent_dir.exists() and not path.exists():
+    if not agent_dir.exists():
         print(f"skip pi: {agent_dir} not found")
         return
-    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    servers = data.setdefault("mcpServers", {})
-    removed = any(name in servers for name in retired)
-    for name in retired:
-        servers.pop(name, None)
-    rendered = {
-        name: spec.to_pi_dict(existing=servers.get(name))
-        for name, spec in mcps.items()
-    }
-    if path.exists() and not removed and all(servers.get(name) == spec for name, spec in rendered.items()):
-        print(f"pi already current ({len(rendered)} MCPs in {path})")
-        return
-    servers.update(rendered)
-    _write_json_atomic(path, data)
-    print(f"synced {len(rendered)} MCPs into {path}")
+    _sync_mcp_servers_file(
+        "pi",
+        agent_dir / "mcp.json",
+        lambda servers: {name: spec.to_pi_dict(servers.get(name)) for name, spec in mcps.items()},
+        retired,
+    )
 
 
 def sync_muse(
@@ -225,24 +246,37 @@ def sync_muse(
     """Register managed MCP servers in Muse's ``settings.json`` ``mcpServers``."""
     del work, generate
     path = resolve_muse_settings_path(HOME)
-    if not path.exists():
-        print(f"skip muse: {path} not found")
+    if not path.parent.exists():
+        print(f"skip muse: {path.parent} not found")
         return
-    data = json.loads(path.read_text(encoding="utf-8"))
-    servers = data.setdefault("mcpServers", {})
-    removed = any(name in servers for name in retired)
-    for name in retired:
-        servers.pop(name, None)
-    rendered = {
-        name: spec.to_muse_dict(existing=servers.get(name))
-        for name, spec in mcps.items()
-    }
-    if not removed and all(servers.get(name) == spec for name, spec in rendered.items()):
-        print(f"muse already current ({len(rendered)} MCPs in {path})")
+    _sync_mcp_servers_file(
+        "muse",
+        path,
+        lambda servers: {name: spec.to_muse_dict(servers.get(name)) for name, spec in mcps.items()},
+        retired,
+        new_file={"schema_version": 1},
+    )
+
+
+def sync_antigravity(
+    mcps: Mapping[str, McpServerSpec],
+    retired: Collection[str] = (),
+    *,
+    work: bool = True,
+    generate: bool = False,
+) -> None:
+    """Register managed MCP servers in Antigravity's ``mcp_config.json``."""
+    del work, generate
+    config_dir = HOME / ".gemini" / "config"
+    if not config_dir.exists():
+        print(f"skip antigravity: {config_dir} not found")
         return
-    servers.update(rendered)
-    _write_json_atomic(path, data)
-    print(f"synced {len(rendered)} MCPs into {path}")
+    _sync_mcp_servers_file(
+        "antigravity",
+        config_dir / "mcp_config.json",
+        lambda servers: {name: spec.to_antigravity_dict(servers.get(name)) for name, spec in mcps.items()},
+        retired,
+    )
 
 
 Adapter = Callable[..., None]
@@ -253,6 +287,7 @@ ADAPTERS: dict[str, Adapter] = {
     "metacode": sync_metacode,
     "pi": sync_pi,
     "muse": sync_muse,
+    "antigravity": sync_antigravity,
 }
 
 
