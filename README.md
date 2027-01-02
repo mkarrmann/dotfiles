@@ -48,25 +48,6 @@ failure are in `~/.local/state/machine-bootstrap/` (`log`, `steps`, `done` or
 `failed`); an interactive zsh says so while it runs or after it fails. It is
 idempotent: rerun `~/dotfiles/bin/machine-bootstrap` to retry.
 
-### Optional agent CLIs (desktop, by hand)
-
-Nothing here installs or needs these; each updates itself. Keep them off work
-machines, where the public Muse build must stay off PATH (see
-[the Muse path note](docs/muse-omnigent-path.md)).
-
-```sh
-curl -fsSL https://x.ai/cli/unified/install.sh | bash         # grok
-curl -fsSL https://antigravity.google/cli/install.sh | bash   # agy, replaces Gemini CLI
-curl -fsSL https://dev.meta.ai/install.sh | bash              # muse
-```
-
-- Antigravity's installer adds a `~/.local/bin` PATH line to `.zshrc`,
-  `.zprofile`, `.bashrc`, `.bash_profile` and `~/.profile`. Delete those lines:
-  they put `~/.local/bin` ahead of the `~/bin` wrappers (see `.shell_env`).
-- Grok's older `x.ai/cli/install.sh` also edits `.zshrc`; the unified one above
-  does not when `~/.local/bin` is on PATH. It also links `agent`, `gork`,
-  `agent-host` and `cursor-agent` into `~/.local/bin`.
-
 ### Omnigent config is universal
 
 `omnigent_config/` applies on every profile. Every Omnigent process on a
