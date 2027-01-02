@@ -1,7 +1,9 @@
 {
   "followUpBehavior": "queue",
+  "githubStarPromptDismissed": true,
   "inAppNotificationsEnabled": true,
   "mathRenderingEnabled": true,
+  "sidebarProjectGroupingMode": "separate",
   "threadDetailsItems": {
     "context": true
   }
