@@ -30,6 +30,18 @@
       "config": {
         "binaryPath": "omnigent-opencode"
       }
+    },
+    "cursor": {
+      "driver": "cursor",
+      "enabled": true
+    },
+    "antigravity": {
+      "driver": "antigravity",
+      "enabled": true
+    },
+    "muse": {
+      "driver": "muse",
+      "enabled": true
     }
   }
 }
