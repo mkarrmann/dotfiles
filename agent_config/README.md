@@ -38,8 +38,10 @@ is the default.
    `~/.codex/AGENTS.md`, and `~/.pi/agent/AGENTS.md` (and Metacode's
    `opencode.json` `instructions`). Where they are installed, Muse
    (`~/.config/muse/AGENTS.md`) and Antigravity
-   (`~/.gemini/AGENTS.md`) get them too. Grok reads Claude Code's rules,
-   skills, MCPs and hooks itself, so nothing here configures it.
+   (`~/.gemini/AGENTS.md`) get them too. The Grok CLI reads Claude Code's rules,
+   skills, MCPs and hooks itself. T3 Code's Grok runs on the Cursor SDK instead
+   and gets the rules from `~/.cursor/rules/`, which needs the file's
+   `alwaysApply` header; Claude Code strips that header.
 2. **Generates** `~/.codex/config.toml` from
    `codex_config/config.template.toml` + `~/.codex/config.local.toml`.
    Work machines also merge `codex_config/config.work.toml`.

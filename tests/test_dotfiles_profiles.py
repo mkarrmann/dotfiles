@@ -834,10 +834,12 @@ class SyncProfileTest(ProfileFixture):
     def test_optional_agents_get_rules_only_where_they_are_installed(self):
         rules = self.dotfiles / "agent_config/global-development-preferences.md"
         roots = (self.home / ".config/muse", self.home / ".gemini")
+        cursor = self.home / ".cursor"
         self.env["DOTFILES_PROFILE"] = "desktop"
         self.assert_success(self.run_script(self.script))
-        for root in roots:
+        for root in (*roots, cursor):
             self.assertFalse(root.exists(), root)
+        cursor.mkdir()
         for root in roots:
             root.mkdir(parents=True)
         # Antigravity loads both of its files, so the earlier link must go.
@@ -848,6 +850,7 @@ class SyncProfileTest(ProfileFixture):
         for root in roots:
             self.assertEqual((root / "AGENTS.md").resolve(), rules)
         self.assertFalse(retired.is_symlink())
+        self.assertEqual((cursor / "rules/global-development-preferences.mdc").resolve(), rules)
 
     def test_validate_skill_frontmatter_flags_unquoted_colon_in_description(self):
         bad = self.dotfiles / "agent_config/skills/bad-yaml-skill"

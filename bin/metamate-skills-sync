@@ -256,11 +256,17 @@ def instructions_stale(text: str, recorded: Optional[str]) -> bool:
     return hashlib.sha256(text.encode()).hexdigest() != recorded
 
 
+def without_frontmatter(text: str) -> str:
+    """TEXT less the leading YAML block that other harnesses read. Passed as an
+    argument, a value that starts with `---` can be taken for an option."""
+    return re.sub(r"\A---\n.*?\n---\n+", "", text, count=1, flags=re.DOTALL)
+
+
 def sync_instructions(dry_run: bool) -> bool:
     """Set the User instructions to INSTRUCTIONS_FILE when it changed since the
     last time; a session takes them when it is created. False on failure."""
     record = state_path().with_name("instructions.sha256")
-    text = INSTRUCTIONS_FILE.read_text()
+    text = without_frontmatter(INSTRUCTIONS_FILE.read_text())
     recorded = record.read_text().strip() if record.exists() else None
     if not instructions_stale(text, recorded):
         return True

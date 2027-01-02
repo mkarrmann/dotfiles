@@ -914,8 +914,8 @@ done
 
 # Muse and Antigravity are optional: each makes its config dir on first run, and
 # without one there is nothing to configure. Muse falls back to
-# ~/.claude/CLAUDE.md but ignores its @imports, so it misses these rules. Grok
-# needs no wiring: it reads Claude Code's rules, skills and MCPs itself.
+# ~/.claude/CLAUDE.md but ignores its @imports, so it misses these rules. The
+# Grok CLI needs no wiring: it reads Claude Code's rules, skills and MCPs itself.
 # Antigravity's file is ~/.gemini/AGENTS.md, not the one in config/ that it reads
 # too: T3 Code runs agy on a profile of its own and links only the former into it.
 for optional_root in "${XDG_CONFIG_HOME:-$HOME/.config}/muse" "$HOME/.gemini"; do
@@ -927,6 +927,16 @@ antigravity_retired_rule="$HOME/.gemini/config/AGENTS.md"
 if [[ -L "$antigravity_retired_rule" && "$(readlink "$antigravity_retired_rule")" == "$DOTFILES_DIR/"* ]]; then
   rm "$antigravity_retired_rule"
   echo "removed stale link $antigravity_retired_rule"
+fi
+
+# T3 Code's Grok Build runs on the Cursor SDK, which reads Claude Code's skills but
+# not its rules. It loads ~/.cursor/rules/*.mdc for projects under ~, and only with
+# the `alwaysApply: true` header the shared file carries for it. Keep this a link:
+# the Grok CLI reads both directories and skips the second path to the same file,
+# where a copy would load twice.
+if [[ -d "$HOME/.cursor" ]]; then
+  mkdir -p "$HOME/.cursor/rules"
+  link_one "$DOTFILES_DIR/agent_config/global-development-preferences.md" "$HOME/.cursor/rules/global-development-preferences.mdc"
 fi
 
 # default.rules is machine-specific — managed by Codex itself

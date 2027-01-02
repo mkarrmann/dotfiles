@@ -86,6 +86,11 @@ class MetamateSkillsTest(unittest.TestCase):
 
 
 class InstructionsTest(unittest.TestCase):
+    def test_only_a_leading_frontmatter_block_is_dropped(self):
+        body = "# Rules\n\none\n\n---\n\ntwo\n"
+        self.assertEqual(sync.without_frontmatter("---\nalwaysApply: true\n---\n\n" + body), body)
+        self.assertEqual(sync.without_frontmatter(body), body)
+
     def test_set_again_only_when_the_text_changed(self):
         import hashlib
         recorded = hashlib.sha256(b"be concise").hexdigest()

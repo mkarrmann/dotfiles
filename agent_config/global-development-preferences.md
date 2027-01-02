@@ -1,3 +1,7 @@
+---
+alwaysApply: true
+---
+
 # Global Development Preferences
 
 ## What we do and How
