@@ -137,11 +137,12 @@ class SyncMcpsMultiAgentTest(unittest.TestCase):
         self.assertEqual(servers["scuba"]["enabled"], False)
         self.assertIn("watch", servers)
         self.assertIn("wiki", servers)
+        self.assertNotIn("aws-mcp", servers)
 
         self.env["DOTFILES_PROFILE"] = "desktop"
         self.run_sync("muse")
         desktop_servers = json.loads(muse_settings.read_text())["mcpServers"]
-        self.assertEqual(set(desktop_servers), {"meta_core", "watch"})
+        self.assertEqual(set(desktop_servers), {"meta_core", "watch", "aws-mcp"})
 
     def test_optional_agents_are_skipped_when_not_installed(self):
         for agent, config_dir in (("muse", ".config/muse"), ("antigravity", ".gemini")):
@@ -172,10 +173,20 @@ class SyncMcpsMultiAgentTest(unittest.TestCase):
         config.write_text(json.dumps(data))
         self.env["DOTFILES_PROFILE"] = "desktop"
         self.run_sync("antigravity")
-        self.assertEqual(json.loads(config.read_text())["mcpServers"], {
-            "watch": {"command": watch, "disabled": True},
-            "personal": {"serverUrl": "https://example.com/mcp"},
-        })
+        servers = json.loads(config.read_text())["mcpServers"]
+        self.assertEqual(set(servers), {"watch", "personal", "aws-mcp"})
+        self.assertEqual(servers["watch"], {"command": watch, "disabled": True})
+        self.assertEqual(servers["personal"], {"serverUrl": "https://example.com/mcp"})
+
+    def test_desktop_sync_leaves_the_aws_installers_claude_entry_alone(self):
+        config = self.home / ".claude.json"
+        installed = {"type": "stdio", "command": "uvx", "args": ["written-by-aws"]}
+        config.write_text(json.dumps({"mcpServers": {"aws-mcp": installed}}))
+        self.env["DOTFILES_PROFILE"] = "desktop"
+        self.run_sync("claude")
+        servers = json.loads(config.read_text())["mcpServers"]
+        self.assertEqual(servers["aws-mcp"], installed)
+        self.assertIn("watch", servers)
 
     def test_metacode_work_includes_both_custom_and_vendored_skills_paths(self):
         opencode = self.home / ".config/opencode/opencode.json"

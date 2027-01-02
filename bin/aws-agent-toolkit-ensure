@@ -3,12 +3,12 @@
 # server plus a chosen set of AWS's `aws-*` skills -- into every AI agent whose
 # config directory exists on this machine (Claude Code, Codex, Cursor, ...).
 #
-# Why this is a helper and not entries in agent_config/: sync-mcps' registry is
-# all-or-nothing by profile. Every managed MCP there is a Meta-internal tool,
-# live on `work` and retired on `desktop`; this server is the opposite (a
-# personal account, desktop only), and its skills are versioned downloads from
-# AWS's catalog rather than authored content. So AWS's own installer owns both,
-# the way agent-market owns plugins.list. What it writes survives sync.sh:
+# Why this is a helper and not entries in agent_config/: the skills are versioned
+# downloads from AWS's catalog rather than authored content, and the installer
+# rewrites the server's entry on every run. So AWS's own installer owns both, the
+# way agent-market owns plugins.list. Muse and Antigravity, which it does not
+# configure, get the server from agent_config/plugins/custom-mcps/mcps/aws.json;
+# keep its URL in step with the installer's. What the installer writes survives sync.sh:
 # sync-mcps preserves mcpServers entries it does not manage, and the skills
 # pruning in sync.sh only removes symlinks that point into dotfiles.
 #

@@ -80,7 +80,9 @@ So: pull dotfiles → run `init.sh` → every devserver lines up.
 Not managed here, by design: the `aws-mcp` server and `aws-*` skills that
 `bin/aws-agent-toolkit-ensure` installs on desktop machines. The MCP registry
 above owns the authored MCP definitions, while the toolkit provisions AWS
-account access and versioned skill downloads from AWS's catalog. `sync-mcps`
+account access and versioned skill downloads from AWS's catalog. The exception
+is `mcps/aws.json`, which gives `aws-mcp` to Muse and Antigravity on desktops,
+since AWS's installer does not configure them. `sync-mcps`
 leaves `mcpServers` entries it does not own alone, and `sync.sh` prunes only
 skill symlinks that point into dotfiles, so the toolkit's files survive syncs.
 

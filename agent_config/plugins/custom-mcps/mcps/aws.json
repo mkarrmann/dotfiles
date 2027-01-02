@@ -1,0 +1,20 @@
+{
+  "description": "AWS's MCP server, for the agents that AWS's own installer (bin/aws-agent-toolkit-ensure) does not configure. That installer owns the entry in Claude Code and Codex.",
+  "profiles": [
+    "desktop"
+  ],
+  "agents": [
+    "muse",
+    "antigravity"
+  ],
+  "mcpServers": {
+    "aws-mcp": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "mcp-proxy-for-aws@latest",
+        "https://aws-mcp.us-east-1.api.aws/mcp"
+      ]
+    }
+  }
+}
