@@ -831,6 +831,19 @@ class SyncProfileTest(ProfileFixture):
         self.assertEqual((self.home / ".claude/skills/common-skill").resolve(), global_skill)
         self.assertEqual((self.home / ".claude/skills/vendored-skill").resolve(), foreign)
 
+    def test_optional_agents_get_rules_only_where_they_are_installed(self):
+        rules = self.dotfiles / "agent_config/global-development-preferences.md"
+        roots = (self.home / ".config/muse", self.home / ".gemini/config")
+        self.env["DOTFILES_PROFILE"] = "desktop"
+        self.assert_success(self.run_script(self.script))
+        for root in roots:
+            self.assertFalse(root.exists(), root)
+        for root in roots:
+            root.mkdir(parents=True)
+        self.assert_success(self.run_script(self.script))
+        for root in roots:
+            self.assertEqual((root / "AGENTS.md").resolve(), rules)
+
     def test_validate_skill_frontmatter_flags_unquoted_colon_in_description(self):
         bad = self.dotfiles / "agent_config/skills/bad-yaml-skill"
         bad.mkdir(parents=True)

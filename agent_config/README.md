@@ -36,7 +36,10 @@ is the default.
    (non-LSP CLI skills like `glass`) on work Linux. Global rules
    (`global-development-preferences.md`) link into `~/.claude/rules/`,
    `~/.codex/AGENTS.md`, and `~/.pi/agent/AGENTS.md` (and Metacode's
-   `opencode.json` `instructions`).
+   `opencode.json` `instructions`). Where they are installed, Muse
+   (`~/.config/muse/AGENTS.md`) and Antigravity
+   (`~/.gemini/config/AGENTS.md`) get them too. Grok reads Claude Code's rules,
+   skills, MCPs and hooks itself, so nothing here configures it.
 2. **Generates** `~/.codex/config.toml` from
    `codex_config/config.template.toml` + `~/.codex/config.local.toml`.
    Work machines also merge `codex_config/config.work.toml`.
@@ -130,7 +133,7 @@ Every skill in `skills/` (the vendored meta-powertools ones included) reaches
 every harness:
 
 - `~/.agents/skills/` (the cross-agent standard, read by Codex, Pi, OpenCode,
-  Devin and Omnigent): the names in `skills-global.list`.
+  Devin, Muse, Antigravity, Grok and Omnigent): the names in `skills-global.list`.
 - `~/.codex/skills/` and `~/.pi/agent/skills/` on work hosts: the rest.
 - `~/.claude/skills/` (standalone Claude Code and Muse): all of them on work
   hosts, the global ones elsewhere (as Codex and Pi).

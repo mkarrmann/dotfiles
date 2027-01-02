@@ -912,6 +912,16 @@ for agent_root in "$codex_home" "$pi_agent_dir"; do
   sync_non_lsp_skills "$agent_root/skills"
 done
 
+# Muse and Antigravity are optional: each makes its config dir on first run, and
+# without one there is nothing to configure. Muse falls back to
+# ~/.claude/CLAUDE.md but ignores its @imports, so it misses these rules. Grok
+# needs no wiring: it reads Claude Code's rules, skills and MCPs itself.
+for optional_root in "${XDG_CONFIG_HOME:-$HOME/.config}/muse" "$HOME/.gemini/config"; do
+  if [[ -d "$optional_root" ]]; then
+    link_one "$DOTFILES_DIR/agent_config/global-development-preferences.md" "$optional_root/AGENTS.md"
+  fi
+done
+
 # default.rules is machine-specific — managed by Codex itself
 
 # Metacode
